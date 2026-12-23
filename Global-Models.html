@@ -1,0 +1,2009 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Global Models</title>
+<!--
+  Global Models: mean sea level pressure, total cloud, precipitation rate and snow from four global
+  models on the Met Office ASXX chart area (polar stereographic centred on 35°W):
+    ECMWF IFS 9 km (the 0.1° / O1280 high-resolution forecast), Met Office Global 10 km, NCEP GFS,
+    ECMWF AIFS Single 0.25° (precipitation there is a 6 h mean rate: AIFS has no instantaneous rate).
+  Fields (the "Field" list): MSLP + cloud + precipitation, 500 hPa and 300 hPa geopotential height.
+  Pick one of the last 5 run times and every model shows that same run (struck through if a model hasn't
+  got it yet). "4 panel" (Q) shows all four models at once, one in each quarter, at the same valid time.
+  All in one file - just open it in a browser.
+  The data comes from Open-Meteo's free open-data copy of each model on Amazon
+  (openmeteo.s3.amazonaws.com/data_spatial/..., no key). Only the part of each field over the chart area
+  is downloaded, unpacked here with Open-Meteo's file reader and drawn. Nothing is saved to disk.
+-->
+<style>
+  /* same dark look as the OPERA radar / satellite loop pages */
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3;
+    --muted: #8b949e; --accent: #f2c94c; --btn: #21262d; --btn-on: #f2c94c; --btn-on-text: #111;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.3 "Segoe UI", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 9px; padding: 6px 10px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #stamp { font-size: 18px; font-weight: 700; color: var(--accent); white-space: nowrap;
+    font-variant-numeric: tabular-nums; min-width: 205px; }
+  .group { display: flex; gap: 3px; align-items: center; }
+  .group .label { color: var(--muted); margin-right: 3px; font-size: 13px; }
+  button { background: var(--btn); color: var(--text); border: 1px solid var(--line); font-size: 13px;
+    border-radius: 6px; padding: 4px 7px; font-family: inherit; cursor: pointer; min-width: 30px; }
+  button:hover { border-color: var(--muted); }
+  button.on { background: var(--btn-on); color: var(--btn-on-text); border-color: var(--btn-on); font-weight: 600; }
+  button.miss { opacity: .45; text-decoration: line-through; }
+  button.on.miss { opacity: .7; }
+  button .cnt { font-size: 10px; color: var(--muted); margin-left: 4px; font-weight: normal; text-decoration: none; display: inline-block; }
+  button.on .cnt { color: #555; }
+  select { background: var(--btn); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 4px 6px; font: inherit; font-size: 13px; cursor: pointer; }
+  select:hover { border-color: var(--muted); }
+  #runSel { border-color: var(--btn-on); }
+  #runSel.miss { color: #ff7b72; }        /* the model on screen hasn't got this run */
+  select option { color: var(--text); }
+  #play { min-width: 36px; }
+  #slider { flex: 1; min-width: 80px; accent-color: var(--accent); }
+  #lead { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 92px; font-size: 13px; white-space: nowrap; }
+  #newRun { border-color: var(--accent); color: var(--accent); }
+  #status { color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
+  #status.err { color: #ff7b72; }
+  #maps { flex: 1; position: relative; min-height: 0; overflow: hidden; background: #000; }
+  #map { position: absolute; left: 0; top: 0; display: block; }
+  .title { position: absolute; top: 6px; left: 8px; z-index: 5; pointer-events: none; background: rgba(0,0,0,.7);
+    padding: 3px 8px; border-radius: 4px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .title .sub { font-weight: normal; color: #c9d1d9; font-size: 12px; }
+  /* key: exactly as on the UKV Browser (white box, same swatches) */
+  .legend { position: absolute; top: 6px; right: 6px; z-index: 5; background: rgba(255,255,255,.92); color: #222;
+    border-radius: 5px; padding: 3px 6px; box-shadow: 0 1px 3px rgba(0,0,0,.3); font-size: 10.5px; line-height: 1.25;
+    pointer-events: none; }
+  .legend .h { font-weight: 600; margin: 2px 0 1px; }
+  .legend .item { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+  .legend .sw { width: 12px; height: 8px; border: 1px solid rgba(0,0,0,.25); flex: none; }
+  .credit { position: absolute; bottom: 6px; right: 8px; z-index: 5; font-size: 10px; color: #ddd;
+    background: rgba(0,0,0,.6); padding: 1px 5px; border-radius: 3px; pointer-events: none; }
+  #note { position: absolute; z-index: 6; display: none; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    background: rgba(0,0,0,.8); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px;
+    text-align: center; max-width: 440px; }
+  #note .big { font-size: 15px; font-weight: 600; margin-bottom: 4px; color: var(--accent); }
+  #note .small { color: #c9d1d9; font-size: 12px; }
+  #note .err { color: #ff7b72; }
+  #maps.zoomed { cursor: grab; touch-action: none; }
+  #maps.dragging { cursor: grabbing; }
+  #zoomIn, #zoomOut { font-weight: 700; }
+  /* 4 panel: one model in each quarter (the canvases are placed by layout()) */
+  .qcell { position: absolute; display: none; overflow: hidden; }
+  .qcell canvas { position: absolute; left: 0; top: 0; display: block; }
+  body.quad .qcell { display: block; }
+  body.quad #map, body.quad #title { display: none; }
+  body.quad .title { font-size: 12px; padding: 2px 6px; top: 4px; left: 4px; }
+  body.quad .legend { font-size: 9.5px; }
+  body.nokey .legend { display: none; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <div id="stamp">Loading…</div>
+  <div class="group"><select id="field" title="Field: what to show" aria-label="Field"></select></div>
+  <button id="symBtn" title="Show / hide precipitation symbols (P)" style="display:none">Precip symbols</button>
+  <button id="quadBtn" title="4 panel: one model in each quarter of the screen (Q)">4 panel</button>
+  <button id="keyBtn" title="Show / hide the map key (K)">Key</button>
+  <div class="group">
+    <button id="zoomIn" title="Zoom in (+, mouse wheel or double-click on the map)">+</button>
+    <button id="zoomOut" title="Zoom out (−, mouse wheel)">&minus;</button>
+    <button id="home" title="Back to the whole chart area (H). Drag the map to move it when zoomed in.">&#8962; Home</button>
+  </div>
+  <div class="group"><span class="label">Model</span><span class="group" id="modelBtns"></span></div>
+  <div class="group"><span class="label">Run</span><select id="runSel" title="Run time: every model shows this run (R = older, Shift+R = newer)"></select></div>
+  <div class="group">
+    <button id="prev" title="Back one step (Left arrow)">&#9664;&#9664;</button>
+    <button id="play" title="Play / pause (Space)">&#9654;</button>
+    <button id="next" title="Forward one step (Right arrow)">&#9654;&#9654;</button>
+  </div>
+  <input id="slider" type="range" min="0" max="0" value="0" title="Drag to pick a time">
+  <span id="lead"></span>
+  <button id="newRun" style="display:none">New runs - load</button>
+  <span id="status">Starting…</span>
+</div>
+<div id="maps">
+  <canvas id="map"></canvas>
+  <div class="title" id="title"></div>
+  <div class="qcell"><canvas></canvas><div class="title"></div></div>
+  <div class="qcell"><canvas></canvas><div class="title"></div></div>
+  <div class="qcell"><canvas></canvas><div class="title"></div></div>
+  <div class="qcell"><canvas></canvas><div class="title"></div></div>
+  <div class="legend" id="legend"></div>
+  <div class="credit" id="credit"></div>
+  <div id="note"><div class="big" id="noteBig">Loading…</div><div class="small" id="noteSmall"></div></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script type="module">
+"use strict";
+/* ================= SETTINGS (change these if you like) ================= */
+const CONFIG = {
+  // Met Office ASXX chart: polar stereographic centred on 35°W. The box is in map units (tan of half the
+  // distance from the North Pole; x to the right, y downwards) - the same box as the ASXX area in OPERA-Radar2.html.
+  area: { lon0: -35, xmin: -0.175082, xmax: 0.500117, ymin: 0.047726, ymax: 0.512658 },
+  gridEvery: 10,                 // lat/lon lines every 10°
+  latLabelLon: -55,              // latitude labels along 55°W
+  renderWidth: 1200,             // detail of the cloud / precipitation pictures (pixels across, ≈ 7 km)
+  stepHours: 3,                  // time between frames...
+  laterStepHours: 6,             // ...and after laterFrom hours
+  laterFrom: 120,
+  maxLead: 168,                  // how far ahead to load (hours)
+  runTimes: 5,                   // how many recent run times (00/06/12/18Z) to offer
+  cyclesLookedAt: 10,            // how far back to look for them (6-hourly cycles)
+  parallel: 8,                   // files read at once
+  fps: 4,                        // loop speed
+  checkEveryMinutes: 10,         // how often to look for new runs
+  startModel: "ifs",
+};
+const LAND_COLOUR = "#efecd4", SEA_COLOUR = "#cfe8f7";     // the UKV maps' land and sea
+const OM_URL = "https://openmeteo.s3.amazonaws.com/data_spatial/";
+// the same bucket (in Oregon) under four addresses, so the browser opens more connections at once
+const OM_HOSTS = ["https://openmeteo.s3.amazonaws.com/", "https://openmeteo.s3.us-west-2.amazonaws.com/",
+                  "https://s3.us-west-2.amazonaws.com/openmeteo/", "https://openmeteo.s3.dualstack.us-west-2.amazonaws.com/"];
+let hostNo = 0;
+const OM_READER = "https://cdn.jsdelivr.net/npm/@openmeteo/file-reader@0.0.21/+esm";
+const LAND_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-50m.json";
+const COUNTRIES_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json";
+
+// The models. Each "source" is one Open-Meteo data set; grid "o1280" = ECMWF's reduced Gaussian grid
+// (one long list of points, north to south, each latitude row starting at 0°E); the others are regular
+// lat/lon grids stored south to north from 180°W. pressure_msl is hPa (IFS: Pa), cloud %, precipitation and
+// snow (water equivalent) mm since the previous time in the file list. Met Office snow = precipitation - rain.
+const MODELS = {
+  // IFS: pressure and cloud from Open-Meteo (9 km); precipitation from ECMWF's own 0.1° open data: tprate
+  // (instantaneous total precipitation rate, kg m-2 s-1) and ptype (instantaneous precipitation type) -
+  // drawn as snow where ptype is 5 snow, 6 wet snow or 7 rain/snow mixture
+  ifs: { name: "ECMWF IFS 0.1°", button: "ECMWF IFS", key: "1", credit: "ECMWF open data (CC BY 4.0)",
+    // runs: 00/12Z to T+360 (3-hourly to 144, then 6-hourly), 06/18Z to T+144 (3-hourly)
+    steps: ref => { const long = new Date(ref).getUTCHours() % 12 === 0, s = [];
+      for (let h = 0; h <= 144; h += 3) s.push(h);
+      if (long) for (let h = 150; h <= 360; h += 6) s.push(h);
+      return s; },
+    sources: [
+      { grib: "ecmwf", rate: true, toMmh: 3600, cloudScale: 1,               // tprate kg m-2 s-1 -> mm/h; tcc 0-1
+        grid: { ny: 1801, nx: 3600, lat0: 90, dlat: -0.1, lon0: -180, dlon: 0.1 },
+        vars: { msl: "msl", cloud: "tcc", ppn: "tprate", type: "ptype" }, snowTypes: [5, 6, 7] },
+      // pressure levels are in a separate file; gh = geopotential height (gpm), "param|level"
+      { grib: "ecmwf", file: "pl", grid: { ny: 1801, nx: 3600, lat0: 90, dlat: -0.1, lon0: -180, dlon: 0.1 },
+        vars: { z500: "gh|500", z300: "gh|300", t850: "t|850", q850: "q|850", vo500: "vo|500", vo300: "vo|300" } }] },
+  // Met Office: pressure and cloud from Open-Meteo; precipitation and snow rates (instantaneous, as on the UKV
+  // pages) straight from the Met Office's own bucket, because Open-Meteo's copy has no snow
+  ukmo: { name: "Met Office Global 10 km", button: "Met Office", key: "2", credit: "Met Office (CC BY-SA 4.0); pressure, cloud & upper air via Open-Meteo's copy, precipitation from the Met Office bucket",
+    sources: [
+      { ds: "ukmo_global_deterministic_10km", grid: { ny: 1920, nx: 2560, lat0: -90, dlat: 0.09375, lon0: -180, dlon: 0.140625 },
+        vars: { msl: "pressure_msl", cloud: "cloud_cover", z500: "geopotential_height_500hPa", z300: "geopotential_height_300hPa",
+                t850: "temperature_850hPa", rh850: "relative_humidity_850hPa",
+                vo500: "windcurl:wind_speed_500hPa,wind_direction_500hPa", vo300: "windcurl:wind_speed_300hPa,wind_direction_300hPa" } },
+      { mo: "global-deterministic-10km", rate: true, toMmh: 3.6e6,         // m/s -> mm/h
+        grid: { ny: 1920, nx: 2560, lat0: -89.953125, dlat: 0.09375, lon0: -179.9296875, dlon: 0.140625 },
+        vars: { ppn: "precipitation_rate|lwe_precipitation_rate", snow: "snowfall_rate|lwe_snowfall_rate" } }] },
+  // GFS: pressure and cloud from Open-Meteo; precipitation from NOAA's own 0.25° files: PRATE (instantaneous,
+  // kg m-2 s-1) and CSNOW (instantaneous categorical snow, 1 = snow)
+  gfs: { name: "NCEP GFS 0.25°", button: "GFS", key: "3", credit: "NOAA NCEP",
+    // runs every 6 h, hourly to T+120 then 3-hourly to T+384
+    steps: () => { const s = []; for (let h = 0; h <= 384; h += h < 120 ? 1 : 3) s.push(h); return s; },
+    sources: [
+      { grib: "noaa", rate: true, toMmh: 3600, cloudScale: 0.01,             // PRATE kg m-2 s-1 -> mm/h; TCDC %
+        grid: { ny: 721, nx: 1440, lat0: 90, dlat: -0.25, lon0: 0, dlon: 0.25 },
+        vars: { msl: "PRMSL|mean sea level", cloud: "TCDC|entire atmosphere", ppn: "PRATE|surface", type: "CSNOW|surface",
+                z500: "HGT|500 mb", z300: "HGT|300 mb", t850: "TMP|850 mb", q850: "SPFH|850 mb",
+                vo500: "absv:ABSV|500 mb", vo300: "absv:ABSV|300 mb" },
+        snowTypes: [1] }] },
+  // ECMWF AIFS Single (the machine-learning model), ECMWF's own 0.25° open data. AIFS has NO instantaneous
+  // precipitation rate or type: only tp and sf (snowfall, water equivalent) accumulated in mm, so
+  // precipitation here is the MEAN rate over the 6 h up to the time shown, and snow is AIFS's own snowfall
+  aifs: { name: "ECMWF AIFS Single 0.25°", button: "AIFS", key: "4", credit: "ECMWF open data (CC BY 4.0)",
+    ppnNote: "precipitation = mean rate over previous 6 h (AIFS has no instantaneous rate)",
+    // every run (00/06/12/18Z) to T+360, 6-hourly
+    steps: () => { const s = []; for (let h = 0; h <= 360; h += 6) s.push(h); return s; },
+    sources: [
+      { grib: "aifs", toMm: 1, accFromStart: true,                           // tp, sf kg m-2 (mm) since T+0
+        grid: { ny: 721, nx: 1440, lat0: 90, dlat: -0.25, lon0: -180, dlon: 0.25 },
+        vars: { msl: "msl", cloud: "tcc", ppn: "tp", snow: "sf", z500: "gh|500", z300: "gh|300", t850: "t|850", q850: "q|850",
+                vo500: "curl:u|500,v|500", vo300: "curl:u|300,v|300" } }] },
+};
+const MODEL_IDS = Object.keys(MODELS);
+
+// The fields in the "Field" list. Heights: shaded in 8 dam bands, contoured every 4 dam (labels in dam).
+// To add one: give it the variable names it needs here, and add those names to each model's sources above.
+function bandColours(n) {            // n colours, cold purple -> blue -> cyan -> green -> yellow -> red
+  const stops = ["#4b1a7d", "#2b3fbd", "#2e86de", "#3fc4dc", "#5cc36d", "#c3df4e", "#f6d23d", "#f59a2e", "#e04628", "#9e1a2c"]
+    .map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  return Array.from({ length: n }, (_, k) => {
+    const t = n > 1 ? k / (n - 1) * (stops.length - 1) : 0, i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+    return stops[i].map((c, j) => Math.round(c + (stops[i + 1][j] - c) * f));
+  });
+}
+// relative vorticity shading: the user's work scheme (stops as set there), values in 10^-5 s-1
+const VORTICITY = { name: "Relative vorticity", unit: "10⁻⁵ s⁻¹", scale: 1e5, lo: -50, hi: 39, band: 1, alpha: 200,
+  gradient: [[-50, "#c4d4f4"], [-49.3733, "#ffffff"], [-40.5986, "#b4c8f8"], [-28.2723, "#0000ff"], [-15.1103, "#66f0f8"],
+             [-4.66431, "#99c400"], [7.87084, "#ffff00"], [18.1327, "#ff8c40"], [24.5845, "#ff0000"], [33.1502, "#a000ff"],
+             [39, "#800080"]] };
+const FIELDS = {
+  mslp: { name: "MSLP, cloud & precipitation", vars: ["msl", "cloud", "ppn", "snow", "type"] },
+  // the same, but precipitation as a symbol at each point of a regular grid: dot = rain, * = snow, radar colours
+  ppnsym: { name: "MSLP, cloud & precipitation symbols", short: "precipitation symbols", vars: ["msl", "cloud", "ppn", "snow", "type"], symbols: true },
+  // shaded fields: "scalar" = bands (lo, hi, band width), contours every "every", bold where value % bold = 0,
+  // calc(get) = the value at each picture pixel in the units shown (get("t850") = model value at pixel k)
+  // heights: contours only (no shading), every 6 dam through "base" (564 at 500 hPa, 976 at 300 hPa), base line bold
+  // shaded underneath: relative vorticity (the user's work colour scheme, 1 unit steps of 10^-5 s-1)
+  z500: { name: "500 hPa geopotential height + relative vorticity", short: "500 hPa height + vorticity", vars: ["z500", "vo500"],
+          scalar: { unit: "dam", fill: false, every: 6, base: 564, bold: 564, calc: heightDam("z500") },
+          shade: { v: "vo500", ...VORTICITY }, symbolOverlay: true },
+  z300: { name: "300 hPa geopotential height + relative vorticity", short: "300 hPa height + vorticity", vars: ["z300", "vo300"],
+          scalar: { unit: "dam", fill: false, every: 6, base: 976, bold: 976, calc: heightDam("z300") },
+          shade: { v: "vo300", ...VORTICITY }, symbolOverlay: true },
+  t850: { name: "850 hPa temperature", short: "850 hPa temperature", vars: ["t850"],
+          // 2 °C bands over a range wide enough that nothing at 850 hPa falls outside it; the key shows plain values
+          scalar: { unit: "°C", lo: -40, hi: 32, band: 2, every: 4, bold: 0, calc: tempC, alpha: 200,
+                    gradient: [[-40, "#f5eeff"], [-30, "#c9a6f0"], [-22, "#8a4fd8"], [-16, "#3a2fc4"], [-10, "#1f6fe0"],
+                               [-4, "#36b5e8"], [0, "#9eecf5"], [2, "#39b54a"], [6, "#9acd32"], [10, "#f6e03d"],
+                               [16, "#f59a2e"], [22, "#e04628"], [32, "#8b1a2c"]] } },
+  // wet-bulb potential temperature: worked out here from the model's 850 hPa temperature and humidity
+  // (specific humidity, or relative humidity for the Met Office) - Bolton (1980) theta-e, then theta-w by
+  // Davies-Jones (2008)
+  tw850: { name: "850 hPa wet bulb potential temperature + MSLP", short: "850 hPa θw + MSLP", vars: ["t850", "q850", "rh850", "msl"],
+          isobars: true,             // MSLP isobars (every 4 hPa, highs and lows) drawn over the shading
+          symbolOverlay: true,       // precipitation symbols can be shown on top (button / P key)
+          // the user's own work colour scheme: a smooth gradient through these colours, 1 °C steps, dotted contours every 1 °C
+          scalar: { unit: "°C", lo: -15, hi: 26, band: 1, every: 1, bold: null, dash: [1.5, 2.5], alpha: 215, calc: thetaW,
+                    gradient: [[-15, "#eef2ff"], [-10, "#b0c0f0"], [-5, "#0000ff"], [0, "#66f6f8"], [5, "#00c040"], [9, "#99cc00"],
+                               [12, "#ffff00"], [16, "#ff8c28"], [20, "#ff0000"], [23, "#a000ff"], [26, "#800080"]] } },
+};
+// colour at value x along a gradient [[value, "#rrggbb"], ...]
+function gradientAt(grad, x) {
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  if (x <= grad[0][0]) return rgb(grad[0][1]);
+  for (let i = 1; i < grad.length; i++) if (x <= grad[i][0]) {
+    const [v0, c0] = grad[i - 1], [v1, c1] = grad[i], f = (x - v0) / (v1 - v0), a = rgb(c0), b = rgb(c1);
+    return a.map((c, j) => Math.round(c + (b[j] - c) * f));
+  }
+  return rgb(grad[grad.length - 1][1]);
+}
+// IFS v AIFS MSLP: difference IFS - AIFS shaded from 2 hPa (smaller differences left clear), 1 hPa steps:
+// reds where IFS is higher, purples where AIFS is higher (not blue: the sea is blue)
+FIELDS.mslcmp = { name: "MSLP: ECMWF IFS v AIFS + difference", short: "MSLP IFS v AIFS", compare: true, vars: ["msl"],
+  diff: { start: 2, steps: 11,
+    pos: bandColoursFrom(["#fde0d2", "#fb9a7a", "#ef3b2c", "#a50f15", "#5c0008"], 11),
+    neg: bandColoursFrom(["#ecd9f5", "#c590e0", "#9b4fc9", "#6a1b9a", "#3a0a5c"], 11) } };
+function bandColoursFrom(hexes, n) {
+  const stops = hexes.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  return Array.from({ length: n }, (_, k) => {
+    const t = k / (n - 1) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(t)), f = t - i;
+    return stops[i].map((c, j) => Math.round(c + (stops[i + 1][j] - c) * f));
+  });
+}
+const FIELD_IDS = Object.keys(FIELDS);
+// colours for each band: below lo, lo..lo+band, ..., at or above hi
+for (const f of Object.values(FIELDS)) for (const h of [f.scalar, f.shade]) if (h && h.fill !== false) {
+  const n = Math.round((h.hi - h.lo) / h.band) + 2;
+  h.cols = h.gradient
+    ? Array.from({ length: n }, (_, b) => gradientAt(h.gradient, b === 0 ? h.lo : b === n - 1 ? h.hi : h.lo + (b - 0.5) * h.band))
+    : bandColours(n);
+}
+// geopotential height in dam (from gpm, or from geopotential in m2/s2)
+function heightDam(v) {
+  return (get, n) => {
+    const out = new Float32Array(n);
+    let scale = 0.1;
+    for (let k = 0; k < n; k += 1009) if (get(v, k) > 20000) { scale = 0.1 / 9.80665; break; }
+    for (let k = 0; k < n; k++) out[k] = get(v, k) * scale;
+    return out;
+  };
+}
+const kelvinOffset = (get, n) => { for (let k = 0; k < n; k += 1009) { const t = get("t850", k); if (t === t) return t > 150 ? 273.15 : 0; } return 0; };
+function tempC(get, n) {
+  const out = new Float32Array(n), off = kelvinOffset(get, n);
+  for (let k = 0; k < n; k++) out[k] = get("t850", k) - off;
+  return out;
+}
+function thetaW(get, n, have) {
+  const out = new Float32Array(n), off = kelvinOffset(get, n), p = 850, useQ = have("q850");
+  if (!useQ && !have("rh850")) return null;
+  for (let k = 0; k < n; k++) {
+    const T = get("t850", k) - off + 273.15, tc = T - 273.15;
+    let e;                                                 // vapour pressure, hPa
+    if (useQ) { const q = get("q850", k); e = q * p / (0.622 + 0.378 * q); }
+    else e = Math.min(100, get("rh850", k)) / 100 * 6.112 * Math.exp(17.67 * tc / (tc + 243.5));
+    e = Math.max(e, 1e-4);
+    const r = 0.622 * e / (p - e);                         // mixing ratio, kg/kg
+    const TL = 2840 / (3.5 * Math.log(T) - Math.log(e) - 4.805) + 55;
+    const te = T * Math.pow(1000 / p, 0.2854 * (1 - 0.28 * r)) * Math.exp((3.376 / TL - 0.00254) * r * 1000 * (1 + 0.81 * r));
+    const X = te / 273.15, X2 = X * X, X3 = X2 * X, X4 = X3 * X;
+    const tw = te < 173.15 ? te : te - Math.exp((7.101574 - 20.68208 * X + 16.11182 * X2 + 2.574631 * X3 - 5.205688 * X4) /
+                                               (1 - 3.552497 * X + 3.781782 * X2 - 0.6899655 * X3 - 0.5929340 * X4));
+    out[k] = tw - 273.15;
+  }
+  return out;
+}
+
+// Met Office radar colours for precipitation rate (mm/h); snow in the same colours mixed 70% towards white,
+// except the two lightest which are bright cyan (as on the UKV Browser)
+const RADAR = [[0.1, "#78b4e8"], [0.25, "#5596dc"], [0.5, "#2a6cc4"], [1, "#22c822"], [2, "#ffee33"],
+               [4, "#ff9900"], [8, "#ee3322"], [16, "#ff55ff"], [32, "#ffffff"], [64, "#000000"]];
+const RADAR_RGB = RADAR.map(([, h]) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+const SNOW_RGB = RADAR_RGB.map(c => c.map(x => Math.round(x + (255 - x) * 0.7)));
+SNOW_RGB[0] = [170, 255, 250]; SNOW_RGB[1] = [110, 252, 245]; SNOW_RGB[2] = [50, 250, 240];
+const RADAR_THR = RADAR.map(([t]) => t);
+// precipitation symbols: values kept every 2 picture pixels (about 13 km); when drawn, every so many of those
+// are used so the symbols sit about SYM_GAP screen pixels apart whatever the window size (full HD: about 26 km)
+const SYM_STEP = 2, SYM_GAP = 4.8;
+// cloud shaded smoothly by fraction (as on the UKV Browser): thin light grey veil -> solid grey at 8 oktas
+function cloudColour(f) {
+  const l = Math.round(228 - 42 * Math.pow(f, 1.2));
+  return [l, l, l, Math.round(130 + 115 * Math.pow(f, 0.7))];
+}
+const CLOUD_LUT = new Uint8ClampedArray(256 * 4);
+for (let k = 0; k < 256; k++) CLOUD_LUT.set(cloudColour(k / 255), k * 4);
+const CLOUD_KEY = [1, 2, 3, 4, 5, 6, 7, 8].map(o => ({ rgba: cloudColour(o / 8), name: `${o} okta${o > 1 ? "s" : ""}` }));
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const HOUR = 3600000, RAD = Math.PI / 180;
+
+/* ================= small helpers ================= */
+const $ = id => document.getElementById(id);
+const hh = d => String(d.getUTCHours()).padStart(2, "0") + "Z";
+const longTime = d => `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })} ${hh(d)}`;
+const runName = ms => { const d = new Date(ms); return `${hh(d)} ${DAYS[d.getUTCDay()]}`; };
+function setStatus(t, err) { $("status").textContent = t; $("status").className = err ? "err" : ""; }
+function remember(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } }
+function recall(k) { try { return localStorage.getItem(k); } catch { return null; } }
+const p2 = n => String(n).padStart(2, "0");
+function runFolder(ds, ref) { const d = new Date(ref); return `${OM_URL}${ds}/${d.getUTCFullYear()}/${p2(d.getUTCMonth() + 1)}/${p2(d.getUTCDate())}/${p2(d.getUTCHours())}00Z/`; }
+function fileUrl(ds, ref, vt, host) {
+  const v = new Date(vt);
+  return runFolder(ds, ref).replace("https://openmeteo.s3.amazonaws.com/", host || OM_HOSTS[0]) + `${v.getUTCFullYear()}-${p2(v.getUTCMonth() + 1)}-${p2(v.getUTCDate())}T${p2(v.getUTCHours())}00.om`;
+}
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (r.status === 403 || r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url.split("/").slice(-3).join("/")}`);
+  return r.json();
+}
+
+/* ================= map projection and picture grid ================= */
+// The ASXX box is always shown in full; the map is widened sideways (or up and down) around it to fill the
+// window, keeping true shapes. The data pictures cover the box for the window's shape when the page opens
+// (plus a little extra); if the window is later made a very different shape, the edges show the map only.
+const ASXX = CONFIG.area, CS = 3;               // isobar grid: 3x3 picture pixels per cell
+let A = null, W = 0, H = 0, CGW = 0, CGH = 0;   // A = box the pictures cover, W x H picture pixels
+let PLAT = null, PLON = null, latMin = 90, latMax = -90, lonMin = 180, lonMax = -180;
+function widen(box, aspect, pad = 0) {
+  const w = box.xmax - box.xmin, h = box.ymax - box.ymin, cx = (box.xmin + box.xmax) / 2, cy = (box.ymin + box.ymax) / 2;
+  let nw = w, nh = h;
+  if (aspect > w / h) nw = h * aspect; else nh = w / aspect;
+  nw *= 1 + pad; nh *= 1 + pad;
+  return { xmin: cx - nw / 2, xmax: cx + nw / 2, ymin: cy - nh / 2, ymax: cy + nh / 2 };
+}
+function mapsAspect() {
+  const b = $("maps").getBoundingClientRect();
+  let w = b.width, h = b.height;
+  if (w < 20 || h < 20) { w = window.innerWidth || 1600; h = (window.innerHeight || 900) - 50; }
+  return w / Math.max(h, 100);
+}
+function proj(lon, lat) {                       // -> map units
+  const r = Math.tan((90 - lat) * RAD / 2), a = (lon - ASXX.lon0) * RAD;
+  return [r * Math.sin(a), r * Math.cos(a)];
+}
+function unproj(X, Y) {                         // map units -> [lat, lon (-180..180)]
+  let lon = ASXX.lon0 + Math.atan2(X, Y) / RAD;
+  lon = ((lon + 540) % 360) - 180;
+  return [90 - 2 * Math.atan(Math.hypot(X, Y)) / RAD, lon];
+}
+function setupGeometry() {
+  A = widen(ASXX, mapsAspect(), 0.04);
+  W = Math.min(2400, Math.round(CONFIG.renderWidth * (A.xmax - A.xmin) / (ASXX.xmax - ASXX.xmin)));
+  H = Math.round(W * (A.ymax - A.ymin) / (A.xmax - A.xmin));
+  CGW = Math.floor(W / CS); CGH = Math.floor(H / CS);
+  // lat/lon of every picture pixel
+  PLAT = new Float32Array(W * H); PLON = new Float32Array(W * H);
+  latMin = 90; latMax = -90; lonMin = 180; lonMax = -180;
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+    const [la, lo] = unproj(A.xmin + (c + 0.5) / W * (A.xmax - A.xmin), A.ymin + (r + 0.5) / H * (A.ymax - A.ymin));
+    const k = r * W + c;
+    PLAT[k] = la; PLON[k] = lo;
+    if (la < latMin) latMin = la; if (la > latMax) latMax = la;
+    if (lo < lonMin) lonMin = lo; if (lo > lonMax) lonMax = lo;
+  }
+  IDENT = new Int32Array(W * H);
+  for (let k = 0; k < IDENT.length; k++) IDENT[k] = k;
+  for (const m of MODEL_IDS) MODELS[m].sources.forEach(prepareSource);
+}
+// O1280 reduced Gaussian grid: row i (1 = northernmost) has 4*i+16 points up to the equator, mirrored south of it
+const O_ROWS = 2560, O_TOTAL = 6599680;
+const oCount = i => 4 * Math.min(i, O_ROWS + 1 - i) + 16;
+const oOffN = i => 2 * (i - 1) * i + 16 * (i - 1);                // offset of row i <= 1280
+const oOffset = i => i <= O_ROWS / 2 ? oOffN(i) : O_TOTAL - oOffN(O_ROWS + 1 - i) - oCount(i);
+const oRow = lat => Math.min(O_ROWS, Math.max(1, Math.round((90 - lat) * O_ROWS / 180 + 0.5)));
+// for each data source: which part of the grid to read, and the nearest point for each picture pixel
+function prepareSource(S) {
+  const idx = new Int32Array(W * H);
+  if (S.grid === "o1280") {
+    const last = Math.min(O_ROWS, oRow(latMin - 1) + 1);
+    S.read = { ranges: [{ start: 0n, end: 1n }, { start: 0n, end: BigInt(oOffset(last) + oCount(last)) }], dims: [1, O_TOTAL] };
+    for (let k = 0; k < idx.length; k++) {
+      const i = oRow(PLAT[k]), n = oCount(i);
+      idx[k] = oOffset(i) + (Math.round((((PLON[k] % 360) + 360) % 360) / 360 * n) % n);
+    }
+  } else {
+    const g = S.grid;
+    let j0 = Math.max(0, Math.floor((latMin - g.lat0) / g.dlat) - 2), j1 = Math.min(g.ny, Math.ceil((latMax - g.lat0) / g.dlat) + 3);
+    let i0 = Math.max(0, Math.floor((lonMin - g.lon0) / g.dlon) - 2), i1 = Math.min(g.nx, Math.ceil((lonMax - g.lon0) / g.dlon) + 3);
+    if (lonMax - lonMin > 300) { i0 = 0; i1 = g.nx; }
+    if (S.grib) { j0 = 0; j1 = g.ny; i0 = 0; i1 = g.nx; }        // GRIB fields come whole
+    const nc = i1 - i0;
+    S.read = { ranges: [{ start: BigInt(j0), end: BigInt(j1) }, { start: BigInt(i0), end: BigInt(i1) }], dims: [g.ny, g.nx] };
+    for (let k = 0; k < idx.length; k++) {
+      const j = Math.min(j1 - 1, Math.max(j0, Math.round((PLAT[k] - g.lat0) / g.dlat)));
+      let i = Math.round((PLON[k] - g.lon0) / g.dlon);
+      i = ((i % g.nx) + g.nx) % g.nx;
+      i = Math.min(i1 - 1, Math.max(i0, i));
+      idx[k] = (j - j0) * nc + (i - i0);
+    }
+  }
+  // GRIB fields come whole and are cut down to the picture pixels as soon as they're unpacked
+  // (so a 6.5-million-point field isn't kept), after which each pixel is its own index
+  if (S.grib) { S.pidx = idx; S.idx = IDENT; } else S.idx = idx;
+}
+let IDENT = null;
+const sourceOf = (M, v) => M.sources.findIndex(S => S.vars[v]);
+
+/* ================= Open-Meteo file reading ================= */
+let omLib = null;
+function omReader() {
+  if (!omLib) omLib = import(OM_READER).catch(e => { omLib = null; throw new Error("could not load the Open-Meteo file reader: " + e.message); });
+  return omLib;
+}
+// Finding a field by name means reading the header of each field in turn (slow in files with hundreds of
+// fields), so the position of each field is remembered per data set and checked; the list is only read again
+// when the order has changed.
+const childIndex = new Map();      // "ds|number of fields" -> Map(name -> position)
+async function findFields(r, ds, names) {
+  const n = r.numberOfChildren(), key = `${ds}|${n}`, out = {};
+  let map = childIndex.get(key), ok = !!map;
+  if (map) {
+    await Promise.all(names.map(async name => {
+      const i = map.get(name);
+      if (i === undefined) { ok = false; return; }
+      const c = await r.getChild(i);
+      if (c.getName() === name) out[name] = c; else ok = false;
+    }));
+  }
+  if (ok) return out;
+  // the order changes from file to file, but the surface fields come first: read the headers in batches
+  // and stop once everything wanted has turned up
+  map = new Map();
+  for (const name of names) out[name] = null;
+  for (let s = 0; s < n && names.some(nm => !out[nm]); s += 24) {
+    await Promise.all(Array.from({ length: Math.min(24, n - s) }, (_, j) =>
+      r.getChild(s + j).then(c => { const nm = c.getName(); map.set(nm, s + j); if (names.includes(nm)) out[nm] = c; })));
+  }
+  childIndex.set(key, map);
+  return out;
+}
+// Met Office bucket: one NetCDF (HDF5) file per field and time, unpacked with h5wasm; only the chart area is sliced out
+const MO_BUCKETS = ["https://met-office-atmospheric-model-data.s3.eu-west-2.amazonaws.com/",
+                    "https://s3.eu-west-2.amazonaws.com/met-office-atmospheric-model-data/"];
+const H5WASM = "https://cdn.jsdelivr.net/npm/h5wasm@0.7.8/dist/esm/hdf5_hl.js";
+let h5p = null, moNo = 0;
+function h5lib() {
+  if (!h5p) h5p = import(H5WASM).then(async mod => {
+    const h = mod.default || mod, ready = await h.ready;
+    return { FS: (ready && ready.FS) || h.FS, File: h.File };
+  }).catch(e => { h5p = null; throw new Error("could not load the NetCDF reader (h5wasm): " + e.message); });
+  return h5p;
+}
+const moStamp = ms => { const d = new Date(ms); return `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}T${p2(d.getUTCHours())}00Z`; };
+async function readMetOffice(S, ref, vt, wantVars) {
+  const H5 = await h5lib(), out = {}, lead = Math.round((vt - ref) / HOUR);
+  const [[j0, j1], [i0, i1]] = S.read.ranges.map(r => [Number(r.start), Number(r.end)]);
+  await Promise.all(wantVars.map(async v => {
+    const [file, ncVar] = S.vars[v].split("|");
+    const key = `${S.mo}/${moStamp(ref)}/${moStamp(vt)}-PT${String(lead).padStart(4, "0")}H00M-${file}.nc`;
+    const r = await fetch(MO_BUCKETS[moNo++ % MO_BUCKETS.length] + key);
+    if (r.status === 403 || r.status === 404) { out[v] = null; return; }
+    if (!r.ok) throw new Error(`HTTP ${r.status} for ${file}`);
+    const name = `mo${moNo}_${v}.nc`;
+    H5.FS.writeFile(name, new Uint8Array(await r.arrayBuffer()));
+    const f = new H5.File(name, "r");
+    try {
+      const ds = f.get(ncVar);
+      if (!ds || ds.shape[0] !== S.grid.ny || ds.shape[1] !== S.grid.nx)
+        throw Object.assign(new Error("the Met Office global grid has changed - this page needs updating"), { fatal: true });
+      out[v] = ds.slice([[j0, j1], [i0, i1]]);
+    } finally { f.close(); H5.FS.unlink(name); }
+  }));
+  return out;
+}
+/* ---------- GRIB2 (ECMWF and NOAA files): regular lat/lon grid, simple / complex / CCSDS packing ---------- */
+class BitReader {
+  constructor(u8) { this.b = u8; this.p = 0; }
+  get(n) {                         // n bits (up to 32), most significant first
+    let v = 0;
+    while (n > 0) {
+      const off = this.p & 7, take = Math.min(8 - off, n);
+      v = v * (1 << take) + ((this.b[this.p >> 3] >> (8 - off - take)) & ((1 << take) - 1));
+      n -= take; this.p += take;
+    }
+    return v;
+  }
+  fs() {                           // count of 0 bits before the next 1 (CCSDS "fundamental sequence")
+    let c = 0;
+    for (;;) {
+      const off = this.p & 7, byte = (this.b[this.p >> 3] << off) & 0xff;
+      if (this.p >> 3 >= this.b.length) throw new Error("GRIB data ran out");
+      if (byte === 0) { c += 8 - off; this.p += 8 - off; }
+      else { const z = Math.clz32(byte) - 24; c += z; this.p += z + 1; return c; }
+    }
+  }
+  align() { this.p = (this.p + 7) & ~7; }
+}
+// CCSDS 121.0 adaptive entropy decoding (as libaec), with the unit-delay preprocessor undone
+function aecDecode(u8, n, nbits, flags, J, rsi) {
+  const out = nbits <= 32 ? new Uint32Array(n + J * 64 + J) : new Float64Array(n + J * 64 + J), pp = flags & 8, pad = flags & 32;
+  let idLen = nbits > 16 ? 5 : nbits > 8 ? 4 : 3;
+  if ((flags & 16) && nbits <= 4) idLen = nbits <= 2 ? 1 : 2;
+  const idMax = (1 << idLen) - 1, xmax = 2 ** nbits - 1, med = 2 ** (nbits - 1);
+  const B = new BitReader(u8);
+  let o = 0;
+  while (o < n) {
+    const start = o;
+    for (let blk = 0; blk < rsi && o < n;) {
+      const ref = pp && blk === 0, id = B.get(idLen);
+      if (id === 0) {                                   // low entropy: zero blocks or second extension
+        const se = B.get(1);
+        if (ref) out[o++] = B.get(nbits);
+        if (se) {
+          for (let i = ref ? 1 : 0; i < J;) {
+            const m = B.fs(), beta = Math.floor((Math.sqrt(8 * m + 1) - 1) / 2), d1 = m - beta * (beta + 1) / 2;
+            if ((i & 1) === 0) { out[o++] = beta - d1; i++; }
+            out[o++] = d1; i++;
+          }
+          blk++;
+        } else {
+          let zb = B.fs() + 1;
+          if (zb === 5) zb = Math.min(rsi - blk, 64 - (blk % 64)); else if (zb > 5) zb--;
+          for (let c = zb * J - (ref ? 1 : 0); c > 0; c--) out[o++] = 0;
+          blk += zb;
+        }
+      } else if (id === idMax) {                        // uncompressed block
+        for (let i = 0; i < J; i++) out[o++] = B.get(nbits);
+        blk++;
+      } else {                                          // split-sample: FS codes, then k low bits each
+        const k = id - 1;
+        if (ref) out[o++] = B.get(nbits);
+        const m = ref ? J - 1 : J, s = o;
+        for (let i = 0; i < m; i++) out[o++] = B.fs();
+        if (k > 0) { const f = 2 ** k; for (let i = 0; i < m; i++) out[s + i] = out[s + i] * f + B.get(k); }
+        blk++;
+      }
+    }
+    if (pp) {                                           // undo the prediction (first sample is the reference)
+      let last = out[start];
+      for (let i = start + 1; i < o; i++) {
+        const d = out[i], half = Math.ceil(d / 2), hi = last >= med, theta = hi ? xmax - last : last;
+        if (half <= theta) last = d % 2 ? last - half : last + d / 2;
+        else last = hi ? xmax - d : d;
+        out[i] = last;
+      }
+    }
+    if (pad) B.align();
+  }
+  return out;
+}
+// complex packing with spatial differencing (GRIB2 template 5.2 / 5.3, as NCEP's g2clib)
+function complexUnpack(u8, n, s) {
+  const B = new BitReader(u8);
+  let ival1 = 0, ival2 = 0, minsd = 0;
+  if (s.order > 0) {
+    const nb = s.extraBytes * 8, sign = 2 ** (nb - 1);
+    const rd = () => { const v = B.get(nb); return v >= sign ? -(v - sign) : v; };
+    ival1 = rd(); if (s.order === 2) ival2 = rd(); minsd = rd();
+  }
+  const NG = s.ng, gref = new Float64Array(NG), gw = new Uint8Array(NG), gl = new Uint32Array(NG);
+  for (let g = 0; g < NG; g++) gref[g] = s.nbits ? B.get(s.nbits) : 0;
+  B.align();
+  for (let g = 0; g < NG; g++) gw[g] = s.widthRef + (s.widthBits ? B.get(s.widthBits) : 0);
+  B.align();
+  for (let g = 0; g < NG; g++) gl[g] = s.lenRef + s.lenInc * (s.lenBits ? B.get(s.lenBits) : 0);
+  gl[NG - 1] = s.lastLen;
+  B.align();
+  const x = new Float64Array(n), miss = s.missing ? new Uint8Array(n) : null, allRef = 2 ** s.nbits - 1;
+  let o = 0;
+  for (let g = 0; g < NG && o < n; g++) {
+    const w = gw[g], L = gl[g];
+    if (w === 0) {
+      const isMiss = miss && gref[g] === allRef;
+      for (let i = 0; i < L && o < n; i++, o++) { if (isMiss) miss[o] = 1; else x[o] = gref[g]; }
+    } else {
+      const ones = 2 ** w - 1;
+      for (let i = 0; i < L && o < n; i++, o++) { const v = B.get(w); if (miss && v === ones) miss[o] = 1; else x[o] = gref[g] + v; }
+    }
+  }
+  if (s.order > 0) {
+    let k = 0, p1 = 0, p2 = 0;
+    for (let i = 0; i < n; i++) {
+      if (miss && miss[i]) continue;
+      let v;
+      if (k === 0) v = ival1;
+      else if (k === 1 && s.order === 2) v = ival2;
+      else v = s.order === 1 ? x[i] + minsd + p1 : x[i] + minsd + 2 * p1 - p2;
+      x[i] = v; p2 = p1; p1 = v; k++;
+    }
+  }
+  if (miss) for (let i = 0; i < n; i++) if (miss[i]) x[i] = NaN;
+  return x;
+}
+function parseGrib2(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  if (dv.getUint32(0) !== 0x47524942) throw new Error("not a GRIB file");
+  const sm = (v, bits) => (v >= 2 ** (bits - 1) ? -(v - 2 ** (bits - 1)) : v);
+  let p = 16, g = null, s5 = null, bitmap = null, data = null;
+  while (p < u8.length - 4) {
+    if (dv.getUint32(p) === 0x37373737) break;              // "7777"
+    const len = dv.getUint32(p), sec = u8[p + 4];
+    if (sec === 3) {
+      if (dv.getUint16(p + 12) !== 0) throw new Error("GRIB grid is not regular lat/lon");
+      g = { nx: dv.getUint32(p + 30), ny: dv.getUint32(p + 34), la1: sm(dv.getUint32(p + 46), 32) / 1e6,
+            lo1: sm(dv.getUint32(p + 50), 32) / 1e6, scan: u8[p + 71] };
+    } else if (sec === 5) {
+      s5 = { n: dv.getUint32(p + 5), tmpl: dv.getUint16(p + 9), R: dv.getFloat32(p + 11),
+             E: sm(dv.getUint16(p + 15), 16), D: sm(dv.getUint16(p + 17), 16), nbits: u8[p + 19] };
+      if (s5.tmpl === 42) Object.assign(s5, { flags: u8[p + 21], block: u8[p + 22], rsi: dv.getUint16(p + 23) });
+      if (s5.tmpl === 2 || s5.tmpl === 3) Object.assign(s5, { missing: u8[p + 22], ng: dv.getUint32(p + 31),
+        widthRef: u8[p + 35], widthBits: u8[p + 36], lenRef: dv.getUint32(p + 37), lenInc: u8[p + 41],
+        lastLen: dv.getUint32(p + 42), lenBits: u8[p + 46],
+        order: s5.tmpl === 3 ? u8[p + 47] : 0, extraBytes: s5.tmpl === 3 ? u8[p + 48] : 0 });
+    } else if (sec === 6) {
+      if (u8[p + 5] === 0) bitmap = u8.subarray(p + 6, p + len);
+    } else if (sec === 7) data = u8.subarray(p + 5, p + len);
+    p += len;
+  }
+  if (!g || !s5 || !data) throw new Error("incomplete GRIB message");
+  let x;
+  if (s5.nbits === 0) x = new Float64Array(s5.n);
+  else if (s5.tmpl === 0) { const B = new BitReader(data); x = new Float64Array(s5.n); for (let i = 0; i < s5.n; i++) x[i] = B.get(s5.nbits); }
+  else if (s5.tmpl === 42) x = aecDecode(data, s5.n, s5.nbits, s5.flags, s5.block, s5.rsi);
+  else if (s5.tmpl === 2 || s5.tmpl === 3) x = complexUnpack(data, s5.n, s5);
+  else throw new Error(`GRIB packing 5.${s5.tmpl} is not supported`);
+  const scale = 2 ** s5.E, dec = 10 ** -s5.D, total = g.nx * g.ny, out = new Float32Array(total);
+  if (bitmap) {
+    for (let i = 0, k = 0; i < total; i++) out[i] = (bitmap[i >> 3] >> (7 - (i & 7))) & 1 ? (s5.R + x[k++] * scale) * dec : NaN;
+  } else for (let i = 0; i < total; i++) out[i] = (s5.R + x[i] * scale) * dec;
+  return { ...g, values: out };
+}
+// for checking things from the browser console
+window.GM_DEBUG = { parseGrib2, orog: () => !!OROG, orogAt: (la, lo) => orogAt(la, lo), relief: () => RELIEF,
+  rebuild: () => { sizeKey = ""; layout(); ctx.drawImage(baseCv, 0, 0); ctx.drawImage(topCv, 0, 0); }, showBase: () => { ctx.drawImage(baseCv, 0, 0); ctx.drawImage(topCv, 0, 0); } };
+// relative vorticity (s-1) from u, v (m/s) on a regular lat/lon grid of ny rows from lat0 (step dlat, either sign)
+// and nx columns (step dlon): dv/dx - du/dy + u tan(lat) / a, centred differences "span" cells either side
+function curl(u, v, ny, nx, lat0, dlat, dlon, wrap, span) {
+  const R = 6371000, out = new Float32Array(ny * nx).fill(NaN), s = span;
+  for (let j = s; j < ny - s; j++) {
+    const lat = (lat0 + j * dlat) * RAD, c = Math.cos(lat);
+    if (c < 0.02) continue;
+    const dx = 2 * s * R * c * dlon * RAD, dy = 2 * s * R * dlat * RAD, t = Math.tan(lat) / R, row = j * nx;
+    for (let i = 0; i < nx; i++) {
+      let ia = i - s, ib = i + s;
+      if (wrap) { ia = (ia + nx) % nx; ib = ib % nx; } else if (ia < 0 || ib >= nx) continue;
+      out[row + i] = (v[row + ib] - v[row + ia]) / dx - (u[row + i + s * nx] - u[row + i - s * nx]) / dy + u[row + i] * t;
+    }
+  }
+  return out;
+}
+async function fetchRange(url, a, b) {
+  const r = await fetch(url, { headers: { Range: `bytes=${a}-${b === undefined ? "" : b}` } });
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url.split("/").pop()}`);
+  // the browser's cache (or the server) sometimes answers with more than was asked for - even the whole
+  // file from byte 0 - so check where the bytes really start and cut out the part wanted
+  const cr = r.headers.get("content-range"), m = cr && cr.match(/bytes (\d+)-(\d+)/);
+  const start = r.status === 200 ? 0 : m ? +m[1] : a, buf = await r.arrayBuffer();
+  if (start === a && (b === undefined || buf.byteLength === b - a + 1)) return buf;
+  if (start > a || buf.byteLength < (b === undefined ? 1 : b + 1 - start)) throw new Error(`wrong bytes for ${url.split("/").pop()}`);
+  return buf.slice(a - start, b === undefined ? undefined : b + 1 - start);
+}
+// find where each wanted field sits in the file (ECMWF: JSON-lines .index; NOAA: wgrib2 .idx), then read just those bytes
+async function readGrib(S, ref, vt, wantVars) {
+  const d = new Date(ref), lead = Math.round((vt - ref) / HOUR), ymd = `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}`, hhs = p2(d.getUTCHours());
+  let url, idxUrl, find;
+  if (S.grib === "ecmwf" || S.grib === "aifs") {
+    url = gribIndexUrl(S, ref, lead).replace(/\.index$/, ".grib2");
+    idxUrl = gribIndexUrl(S, ref, lead);
+    find = (text, spec) => {                  // "msl" (surface) or "gh|500" (pressure level)
+      const [param, lev] = spec.split("|");
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        const j = JSON.parse(line);
+        if (j.param === param && (lev ? j.levtype === "pl" && j.levelist === lev : !j.levtype || j.levtype === "sfc"))
+          return [j._offset, j._offset + j._length - 1];
+      }
+      return null;
+    };
+  } else {
+    url = `https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.${ymd}/${hhs}/atmos/gfs.t${hhs}z.pgrb2.0p25.f${String(lead).padStart(3, "0")}`;
+    idxUrl = url + ".idx";
+    find = (text, spec) => {                  // the instantaneous one ("24 hour fcst" / "anl", not "18-24 hour ave fcst")
+      const [param, level] = spec.split("|"), when = lead === 0 ? "anl" : `${lead} hour fcst`;
+      const lines = text.split("\n").filter(l => l.trim());
+      for (let i = 0; i < lines.length; i++) {
+        const f = lines[i].split(":");
+        if (f[3] === param && f[4] === level && f[5] === when)
+          return [+f[1], i + 1 < lines.length ? +lines[i + 1].split(":")[1] - 1 : undefined];
+      }
+      return null;
+    };
+  }
+  const out = {};
+  const ir = await fetch(idxUrl, { cache: "no-store" });
+  if (ir.status === 403 || ir.status === 404) { for (const v of wantVars) out[v] = null; out.notYet = true; return out; }
+  if (!ir.ok) throw new Error(`HTTP ${ir.status} for ${idxUrl.split("/").pop()}`);
+  const text = await ir.text();
+  // a variable is one field ("msl"), or worked out from fields: "absv:ABSV|500 mb" = absolute vorticity minus
+  // the Coriolis parameter (-> relative vorticity); "curl:u|500,v|500" = relative vorticity from the winds
+  const specs = wantVars.map(v => { const s = S.vars[v], m = s.match(/^(curl|absv):(.*)$/); return m ? { kind: m[1], parts: m[2].split(",") } : { kind: "plain", parts: [s] }; });
+  const parts = [...new Set(specs.flatMap(s => s.parts))], needFull = new Set(specs.filter(s => s.kind === "curl").flatMap(s => s.parts));
+  // download the fields together, but unpack them one at a time (each is millions of points) and keep only
+  // the value at each picture pixel (winds for vorticity are kept whole until it's worked out)
+  const bufs = await Promise.all(parts.map(p => { const at = find(text, p); return at ? fetchRange(url, at[0], at[1]) : null; }));
+  const G = S.grid, ix = S.pidx, full = {}, px = {};
+  const sample = vals => { const o = new Float32Array(ix.length); for (let k = 0; k < o.length; k++) o[k] = vals[ix[k]]; return o; };
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (!bufs[i]) { px[p] = null; continue; }
+    const msg = parseGrib2(bufs[i]);
+    bufs[i] = null;
+    if (msg.nx !== G.nx || msg.ny !== G.ny || Math.abs(msg.la1 - G.lat0) > 0.01 || Math.abs((((msg.lo1 - G.lon0) % 360) + 360) % 360) > 0.01 || msg.scan !== 0)
+      throw Object.assign(new Error(`the ${S.grib === "ecmwf" ? "ECMWF" : S.grib === "aifs" ? "AIFS" : "NOAA"} grid has changed - this page needs updating`), { fatal: true });
+    if (needFull.has(p)) full[p] = msg.values; else px[p] = sample(msg.values);
+    await new Promise(r => setTimeout(r, 0));          // let the page breathe between fields
+  }
+  specs.forEach((s, i) => {
+    const v = wantVars[i];
+    if (s.kind === "plain") out[v] = px[s.parts[0]];
+    else if (s.kind === "absv") {
+      const a = px[s.parts[0]];
+      if (a) for (let k = 0; k < a.length; k++) a[k] -= 2 * 7.2921e-5 * Math.sin(PLAT[k] * RAD);
+      out[v] = a;
+    } else {
+      const [u, w] = s.parts.map(p => full[p]);
+      out[v] = u && w ? sample(curl(u, w, G.ny, G.nx, G.lat0, G.dlat, G.dlon, G.nx * G.dlon > 359, 1)) : null;
+    }
+  });
+  return out;
+}
+async function readSource(OM, S, ref, vt, wantVars) {
+  if (S.mo) return readMetOffice(S, ref, vt, wantVars);
+  if (S.grib) return readGrib(S, ref, vt, wantVars);
+  const host = OM_HOSTS[hostNo++ % OM_HOSTS.length];
+  const r = await OM.OmFileReader.create(new OM.OmHttpBackend({ url: fileUrl(S.ds, ref, vt, host), retries: 3 }));
+  try {
+    // "windcurl:speed,direction" = relative vorticity worked out from wind speed (m/s) and direction
+    const specs = wantVars.map(v => { const s = S.vars[v]; return s.startsWith("windcurl:") ? { kind: "windcurl", parts: s.slice(9).split(",") } : { kind: "plain", parts: [s] }; });
+    const names = [...new Set(specs.flatMap(s => s.parts))];
+    const kids = await findFields(r, S.ds, names), raw = {}, out = {};
+    await Promise.all(names.map(async nm => {
+      const c = kids[nm];
+      if (!c) { raw[nm] = null; return; }
+      const dims = c.getDimensions().map(Number);
+      if (dims[0] !== S.read.dims[0] || dims[1] !== S.read.dims[1])
+        throw Object.assign(new Error(`the ${S.ds} grid has changed - this page needs updating`), { fatal: true });
+      raw[nm] = await c.read({ type: OM.OmDataType.FloatArray, ranges: S.read.ranges,
+        ioSizeMax: 4194304n, ioSizeMerge: 1048576n, prefetchConcurrency: 4 });
+    }));
+    specs.forEach((s, i) => {
+      const v = wantVars[i];
+      if (s.kind === "plain") { out[v] = raw[s.parts[0]]; return; }
+      const sp = raw[s.parts[0]], dir = raw[s.parts[1]];
+      if (!sp || !dir) { out[v] = null; return; }
+      // the part of the grid that was read: rows j0.., columns i0..
+      const [[j0, j1], [i0, i1]] = S.read.ranges.map(q => [Number(q.start), Number(q.end)]), g = S.grid;
+      const nr = j1 - j0, nc = i1 - i0, u = new Float32Array(nr * nc), w = new Float32Array(nr * nc);
+      for (let k = 0; k < u.length; k++) { const a = dir[k] * RAD; u[k] = -sp[k] * Math.sin(a); w[k] = -sp[k] * Math.cos(a); }
+      // 10 km grid: differences over 3 cells either side (about the same distance as AIFS's 0.25° grid)
+      out[v] = curl(u, w, nr, nc, g.lat0 + j0 * g.dlat, g.dlat, g.dlon, nc === g.nx, 3);
+    });
+    return out;
+  } finally { try { r.dispose(); } catch { /* already gone */ } }
+}
+
+/* ================= runs ================= */
+// The page offers the last few run times (00/06/12/18Z) and shows the SAME run time for every model, so like
+// is compared with like. Models come in at different times, so a run time may not have every model yet.
+// RUNS[m] = { [run time ms]: {ref, times: [valid ms...] (all sources), src: [[valid ms...] per source]} }
+// RUNTIMES = the run times offered, newest first
+let RUNS = {}, RUNTIMES = [];
+const candidateCycles = () => {
+  const now = Math.floor(Date.now() / (6 * HOUR)) * 6 * HOUR;
+  return Array.from({ length: CONFIG.cyclesLookedAt }, (_, i) => now - i * 6 * HOUR);
+};
+async function runMeta(ds, ref) { return getJson(runFolder(ds, ref) + "meta.json"); }
+async function findRuns(m, cycles) {
+  const M = MODELS[m], out = {};
+  if (!M.sources.some(S => S.ds)) {
+    await Promise.all(cycles.map(async ref => { const run = await gribRun(M, ref); if (run) out[ref] = run; }));
+    return out;
+  }
+  const om = M.sources.filter(S => S.ds);     // run lists come from the Open-Meteo sources
+  const latest = await Promise.all(om.map(S => getJson(`${OM_URL}${S.ds}/latest.json`).catch(() => null)));
+  await Promise.all(cycles.map(async ref => {
+    const metas = await Promise.all(om.map((S, si) =>
+      latest[si] && Date.parse(latest[si].reference_time) === ref ? latest[si] : runMeta(S.ds, ref).catch(() => null)));
+    if (metas.some(x => !x || x.completed === false)) return;
+    const omTimes = metas.map(x => x.valid_times.map(t => Date.parse(t.replace(/Z$/, ":00Z"))).sort((a, b) => a - b));
+    const times = omTimes[0].filter(t => omTimes.every(s => s.includes(t)));
+    const src = M.sources.map(S => S.ds ? omTimes[om.indexOf(S)] : times);
+    out[ref] = { ref, times, src };
+  }));
+  return out;
+}
+// ECMWF / NOAA: a run counts as ready once the file for the last time this page wants is there
+function gribIndexUrl(S, ref, lead) {
+  const d = new Date(ref), ymd = `${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}`, hhs = p2(d.getUTCHours());
+  return S.grib === "ecmwf"
+    ? `https://data.ecmwf.int/forecasts/${ymd}/${hhs}z/ifs/0p1/oper/${ymd}${hhs}0000-${lead}h-oper-fc-${S.file || "sfc"}.index`
+    : S.grib === "aifs"
+    ? `https://data.ecmwf.int/forecasts/${ymd}/${hhs}z/aifs-single/0p25/oper/${ymd}${hhs}0000-${lead}h-oper-fc.index`
+    : `https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.${ymd}/${hhs}/atmos/gfs.t${hhs}z.pgrb2.0p25.f${String(lead).padStart(3, "0")}.idx`;
+}
+async function gribRun(M, ref) {
+  const S = M.sources[0], leads = M.steps(ref), last = Math.max(...leads.filter(h => h <= CONFIG.maxLead + 6));
+  // (a tiny GET: NOAA's bucket doesn't allow cross-site HEAD requests)
+  const r = await fetch(gribIndexUrl(S, ref, last), { headers: { Range: "bytes=0-63" }, cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) return null;
+  const times = leads.map(h => ref + h * HOUR);
+  return { ref, times, src: M.sources.map(() => times) };
+}
+async function findAllRuns() {
+  const cycles = candidateCycles(), runs = {};
+  await Promise.all(MODEL_IDS.map(async m => { runs[m] = await findRuns(m, cycles); }));
+  const times = cycles.filter(c => MODEL_IDS.some(m => runs[m][c])).slice(0, CONFIG.runTimes);
+  if (!times.length) throw new Error("no complete runs found for any model");
+  return { runs, times };
+}
+const modelsWith = ref => MODEL_IDS.filter(m => RUNS[m] && RUNS[m][ref]);
+const newestRef = m => m === "cmp" ? Math.min(...CMP.models.map(newestRef)) : Math.max(0, ...Object.keys(RUNS[m] || {}).map(Number));
+// Comparison fields (e.g. IFS v AIFS MSLP) are shown as a model of their own, "cmp", whose run is the same
+// run time of both models, at the times both have
+const CMP = { name: "ECMWF IFS (solid) v AIFS (dashed)", button: "IFS v AIFS", credit: "ECMWF open data (CC BY 4.0)", models: ["ifs", "aifs"] };
+const cmpRuns = {};
+const isCmp = f => !!(FIELDS[f] && FIELDS[f].compare);
+const effModel = () => isCmp(curField) ? "cmp" : curModel;        // the "model" on screen
+const modelInfo = m => m === "cmp" ? CMP : MODELS[m];
+function runOf(m, ref) {
+  if (m !== "cmp") return RUNS[m] && RUNS[m][ref];
+  const [ra, rb] = CMP.models.map(x => RUNS[x] && RUNS[x][ref]);
+  if (!ra || !rb) return null;
+  let c = cmpRuns[ref];
+  if (!c || c.ra !== ra || c.rb !== rb) cmpRuns[ref] = c = { ref, times: ra.times.filter(t => rb.times.includes(t)), src: [], ra, rb };
+  return c;
+}
+
+/* ================= time steps (for the run time chosen) ================= */
+let STEPS = [], T0 = 0, curRef = 0;
+function makeSteps() {
+  T0 = curRef;
+  const set = new Set();
+  for (const m of MODEL_IDS) { const run = RUNS[m][curRef]; if (run) for (const vt of run.times) if (wanted(run, vt)) set.add(vt); }
+  STEPS = [...set].sort((a, b) => a - b);
+}
+function wanted(run, vt) {
+  const lead = (vt - run.ref) / HOUR, fromT0 = (vt - T0) / HOUR;
+  if (vt < T0 || lead < 0 || lead > CONFIG.maxLead) return false;
+  const every = fromT0 <= CONFIG.laterFrom ? CONFIG.stepHours : CONFIG.laterStepHours;
+  return Math.round(vt / HOUR) % every === 0;
+}
+const has = (run, vt) => run && run.times.includes(vt) && wanted(run, vt);
+
+/* ================= loading: one job = one model, field, run and time ================= */
+const results = new Map();     // "m|field|ref|vt" -> {blob, lines, hl, gap, max} or {failed}
+const jobKey = (m, f, ref, vt) => `${m}|${f}|${ref}|${vt}`;
+let curModel = MODEL_IDS.includes(recall("globalModels.model")) ? recall("globalModels.model") : CONFIG.startModel;
+let curField = FIELD_IDS.includes(recall("globalModels.field")) ? recall("globalModels.field") : "mslp";
+const busy = new Set(), tries = new Map(), fieldsWanted = [curField];
+let fatal = null;
+// precipitation symbols laid over other charts (θw, heights): taken from the "ppnsym" field's results
+let symOn = recall("globalModels.symbols") !== "0";
+const showSymOverlay = () => symOn && !!FIELDS[curField].symbolOverlay;
+// 4 panel: every model at once, one in each quarter (not for a comparison field, which is one chart already)
+let quadOn = recall("globalModels.quad") === "1";
+const isQuad = () => quadOn && !isCmp(curField);
+const quadModels = () => MODEL_IDS.filter(m => runOf(m, curRef));      // the models that have the run shown
+function nextJob() {
+  // for the run time chosen: the field on screen for the model on screen first (from the time shown
+  // onwards), then the same field for the other models (so flipping models works early), then any other
+  // field that has been looked at. Other run times load only once picked.
+  // In 4 panel: each time for all four models together, so the panels fill in side by side.
+  const s0 = step(), order = [curModel, ...MODEL_IDS.filter(m => m !== curModel)];
+  const fields = [curField, ...(showSymOverlay() ? ["ppnsym"] : []), ...fieldsWanted];
+  // (only the times the slider stops at, i.e. the times all of them have, come first)
+  if (isQuad()) for (let k = 0; k < VIEW.length; k++)
+    for (const f of [...new Set([curField, ...(showSymOverlay() ? ["ppnsym"] : [])])]) for (const m of order) {
+      const run = runOf(m, curRef), vt = STEPS[VIEW[(+slider.value + k) % VIEW.length]];
+      if (!run) continue;
+      const key = jobKey(m, f, run.ref, vt);
+      if (has(run, vt) && !results.has(key) && !busy.has(key)) return { m, f, run, vt, key };
+    }
+  for (const f of [...new Set(fields)]) for (const m of isCmp(f) ? ["cmp"] : order) {
+    const run = runOf(m, curRef);
+    if (!run) continue;
+    for (let k = 0; k < STEPS.length; k++) {
+      const s = (s0 + k) % STEPS.length, vt = STEPS[s], key = jobKey(m, f, run.ref, vt);
+      if (has(run, vt) && !results.has(key) && !busy.has(key)) return { m, f, run, vt, key };
+    }
+  }
+  return null;
+}
+function pump() {
+  if (fatal) return;
+  while (busy.size < CONFIG.parallel) {
+    const j = nextJob();
+    if (!j) break;
+    busy.add(j.key);
+    doJob(j).then(res => {
+      busy.delete(j.key);
+      if (runOf(j.m, j.run.ref) !== j.run) { pump(); return; }   // run no longer offered
+      results.set(j.key, res);
+      const old = bitmaps.get(j.key);
+      if (old) { bitmaps.delete(j.key); old.p.then(b => b.close()); }
+      afterResult(j);
+      pump();
+    }, err => {
+      busy.delete(j.key);
+      if (err.fatal) { fatal = err.message; setStatus(err.message, true); showNote("This page needs updating", err.message, true); return; }
+      const n = (tries.get(j.key) || 0) + 1;
+      tries.set(j.key, n);
+      if (n >= 4) { results.set(j.key, { failed: true, why: err.message }); afterResult(j); pump(); return; }
+      setStatus(`${modelInfo(j.m).button} ${longTime(new Date(j.vt))}: ${err.message} - trying again`, true);
+      setTimeout(pump, 3000 * n);
+    });
+  }
+  progress();
+}
+function afterResult(j) {
+  if ((j.m === effModel() || (isQuad() && j.m !== "cmp")) && (j.f === curField || (j.f === "ppnsym" && showSymOverlay())) && j.run.ref === curRef && j.vt === STEPS[step()] && !playTimer) draw();
+  progress();
+}
+async function doJob({ m, f, run, vt }) {
+  if (m === "cmp") return compareJob(FIELDS[f], run, vt);
+  const OM = await omReader(), M = MODELS[m], FLD = FIELDS[f];
+  const first = run.times[0] === vt;
+  // which variables from which source (no precipitation totals at T+0; rates are fine)
+  const wantBy = M.sources.map(S => Object.keys(S.vars).filter(v => FLD.vars.includes(v) &&
+    (S.rate || !(first && (v === "ppn" || v === "snow" || v === "type")))));
+  const got = await Promise.all(M.sources.map((S, si) => wantBy[si].length ? readSource(OM, S, run.ref, vt, wantBy[si]) : {}));
+  if (FLD.scalar) {
+    const F = {}, IDX = {};
+    M.sources.forEach((S, si) => { for (const v of wantBy[si]) if (got[si][v]) { F[v] = got[si][v]; IDX[v] = S.idx; } });
+    return scalarPicture(FLD, F, IDX);
+  }
+  // totals accumulated since T+0 (AIFS): take away the previous time's total to get the total over the gap
+  await Promise.all(M.sources.map(async (S, si) => {
+    if (!S.accFromStart || first) return;
+    const st = run.src[si], k = st.indexOf(vt), prevVt = k > 0 ? st[k - 1] : run.ref;
+    if (prevVt <= run.ref) return;
+    const accVars = wantBy[si].filter(v => v === "ppn" || v === "snow");
+    const before = await readSource(OM, S, run.ref, prevVt, accVars);
+    for (const v of accVars) {
+      const a = got[si][v], b = before[v];
+      if (!a || !b) { got[si][v] = null; continue; }
+      for (let i = 0; i < a.length; i++) a[i] -= b[i];
+    }
+  }));
+  const F = {}, IDX = {};
+  M.sources.forEach((S, si) => { for (const v of wantBy[si]) { F[v] = got[si][v]; IDX[v] = S.idx; } });
+  // Open-Meteo precipitation is the total since the previous time in that source's list (-> mean rate over
+  // the gap); Met Office bucket rates are instantaneous, in m/s
+  let gap = 0;
+  const ps = sourceOf(M, "ppn"), isRate = ps >= 0 && !!M.sources[ps].rate;
+  if (ps >= 0 && !isRate) { const st = run.src[ps], k = st.indexOf(vt); if (k > 0) gap = (vt - st[k - 1]) / HOUR; }
+  const factor = isRate ? M.sources[ps].toMmh : gap > 0 ? (M.sources[ps].toMm || 1) / gap : 0;
+  // picture: cloud, then precipitation rate, then snow on top
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  if (F.cloud) {
+    const v = F.cloud, ix = IDX.cloud, cs = M.sources[sourceOf(M, "cloud")].cloudScale, cloudScale = cs === undefined ? 0.01 : cs;
+    for (let k = 0; k < ix.length; k++) {
+      const f = v[ix[k]] * cloudScale;    // per cent (or 0-1) -> fraction
+      if (!(f >= 1 / 16)) continue;
+      const o = k * 4, l = Math.min(255, Math.round(f * 255)) * 4;
+      rgba[o] = CLOUD_LUT[l]; rgba[o + 1] = CLOUD_LUT[l + 1]; rgba[o + 2] = CLOUD_LUT[l + 2]; rgba[o + 3] = CLOUD_LUT[l + 3];
+    }
+  }
+  let max = 0;
+  const paint = (rate, cols) => {
+    if (!(rate >= RADAR_THR[0])) return -1;
+    let b = 0;
+    while (b + 1 < RADAR_THR.length && rate >= RADAR_THR[b + 1]) b++;
+    return b;
+  };
+  // snow: the model's own snowfall rate (Met Office), or the precipitation rate where the model's
+  // instantaneous precipitation type says snow (IFS ptype, GFS CSNOW)
+  const snowTypes = ps >= 0 && M.sources[ps].snowTypes ? new Set(M.sources[ps].snowTypes) : null;
+  let sym = null;
+  if (FLD.symbols && factor > 0 && F.ppn) {
+    // symbols: the rate at the centre of each SYM_STEP x SYM_STEP block of picture pixels; snow where the model's
+    // snowfall rate is at least half the total (Met Office / AIFS) or its precipitation type says snow (IFS / GFS)
+    const v = F.ppn, ix = IDX.ppn, snowV = F.snow, snowIx = IDX.snow, typeV = snowTypes && F.type, typeIx = IDX.type;
+    // one byte per point: -1 = none, else radar colour number, plus 16 for snow
+    const gw = Math.floor(W / SYM_STEP), gh = Math.floor(H / SYM_STEP), code = new Int8Array(gw * gh).fill(-1);
+    for (let k = 0; k < ix.length; k++) { const rate = v[ix[k]] * factor; if (rate > max) max = rate; }
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const k = (gy * SYM_STEP + (SYM_STEP >> 1)) * W + gx * SYM_STEP + (SYM_STEP >> 1), rate = v[ix[k]] * factor, b = paint(rate);
+      if (b < 0) continue;
+      let snowy = false;
+      if (snowV) snowy = snowV[snowIx[k]] * factor >= 0.5 * rate;
+      else if (typeV) snowy = snowTypes.has(Math.round(typeV[typeIx[k]]));
+      code[gy * gw + gx] = b + (snowy ? 16 : 0);
+    }
+    sym = { gw, gh, code };
+  } else if (factor > 0 && F.ppn) {
+    const v = F.ppn, ix = IDX.ppn, snowV = F.snow, snowIx = IDX.snow, typeV = snowTypes && F.type, typeIx = IDX.type;
+    for (let k = 0; k < ix.length; k++) {
+      const rate = v[ix[k]] * factor;
+      if (rate > max) max = rate;
+      let b = paint(rate);
+      if (b < 0) continue;
+      const o = k * 4;
+      let c = RADAR_RGB[b];
+      if (snowV) { const sb = paint(snowV[snowIx[k]] * factor); if (sb >= 0) c = SNOW_RGB[sb]; }
+      else if (typeV && snowTypes.has(Math.round(typeV[typeIx[k]]))) c = SNOW_RGB[b];
+      rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 235;
+    }
+  }
+  const partial = M.sources.some((S, si) => S.rate && got[si] && got[si].notYet);
+  const cv = new OffscreenCanvas(W, H);
+  cv.getContext("2d").putImageData(new ImageData(rgba, W, H), 0, 0);
+  const blob = await cv.convertToBlob({ type: "image/png" });
+  const iso = F.msl ? isobars(F.msl, IDX.msl) : { lines: [], hl: [] };
+  return { blob, ...iso, sym, gap, max: Math.round(max * 10) / 10, noPpn: !F.ppn || factor === 0, partial };
+}
+
+// comparison of two models' MSLP: first model's isobars solid, second's dashed, and the difference (first minus
+// second) shaded from ±start hPa in 1 hPa steps (smoothed a little so AIFS's 0.25° squares don't show)
+async function compareJob(FLD, run, vt) {
+  const OM = await omReader(), subRuns = [run.ra, run.rb];
+  const got = await Promise.all(CMP.models.map(async (m, i) => {
+    const M = MODELS[m], S = M.sources[sourceOf(M, "msl")];
+    const o = await readSource(OM, S, subRuns[i].ref, vt, ["msl"]);
+    return o.msl ? [o.msl, S.idx] : null;
+  }));
+  const rgba = new Uint8ClampedArray(W * H * 4), n = W * H, g = FLD.diff;
+  const hpa = (v, ix) => { for (let k = 0; k < ix.length; k += 1009) if (v[ix[k]] > 2000) return 0.01; return 1; };
+  if (got[0] && got[1]) {
+    const [a, ia] = got[0], [b, ib] = got[1], sa = hpa(a, ia), sb = hpa(b, ib);
+    let d = new Float32Array(n);
+    for (let k = 0; k < n; k++) d[k] = a[ia[k]] * sa - b[ib[k]] * sb;
+    d = boxBlur(d, W, H, 3);
+    for (let k = 0; k < n; k++) {
+      const x = d[k], ax = Math.abs(x);
+      if (!(ax >= g.start)) continue;
+      const band = Math.min(g.pos.length - 1, Math.floor(ax - g.start)), c = x > 0 ? g.pos[band] : g.neg[band], o = k * 4;
+      rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = 200;
+    }
+  }
+  const pa = got[0] ? isobars(got[0][0], got[0][1]) : { lines: [], hl: [] };
+  const pb = got[1] ? isobars(got[1][0], got[1][1]) : { lines: [], hl: [] };
+  const cv = new OffscreenCanvas(W, H);
+  cv.getContext("2d").putImageData(new ImageData(rgba, W, H), 0, 0);
+  return { blob: await cv.convertToBlob({ type: "image/png" }), lines: pa.lines, hl: pa.hl, dashLines: pb.lines, hl2: pb.hl,
+           noData: !got[0] && !got[1], partial: !got[0] || !got[1] };
+}
+function boxBlur(src, w, h, r) {            // mean over (2r+1) x (2r+1) pixels, ignoring missing values
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (const [from, to, horiz] of [[src, tmp, true], [tmp, out, false]]) {
+    const len = horiz ? w : h, lines = horiz ? h : w;
+    for (let L = 0; L < lines; L++) for (let i = 0; i < len; i++) {
+      let s = 0, c = 0;
+      for (let q = Math.max(0, i - r); q <= Math.min(len - 1, i + r); q++) {
+        const x = from[horiz ? L * w + q : q * w + L];
+        if (x === x) { s += x; c++; }
+      }
+      to[horiz ? L * w + i : i * w + L] = c ? s / c : NaN;
+    }
+  }
+  return out;
+}
+
+// shaded fields (heights, temperatures): the field's calc() gives the value at each picture pixel in the units
+// shown, then shaded bands plus contours
+async function scalarPicture(FLD, F, IDX) {
+  const h = FLD.scalar, rgba = new Uint8ClampedArray(W * H * 4), n = W * H;
+  let iso = { lines: [], hl: [] }, d = null;
+  const sh = FLD.shade;
+  const need = FLD.vars.filter(v => v !== "q850" && v !== "rh850" && v !== "msl" && !(sh && v === sh.v));
+  if (need.every(v => F[v])) d = h.calc((v, k) => F[v][IDX[v][k]], n, v => !!F[v]);
+  // shading: a separate field underneath (vorticity under heights), or the contoured field itself
+  const paint = (spec, val) => {
+    const nb = spec.cols.length;
+    for (let k = 0; k < n; k++) {
+      const x = val(k);
+      if (!(x === x)) continue;
+      const b = x < spec.lo ? 0 : x >= spec.hi ? nb - 1 : 1 + Math.floor((x - spec.lo) / spec.band), c = spec.cols[b], o = k * 4;
+      rgba[o] = c[0]; rgba[o + 1] = c[1]; rgba[o + 2] = c[2]; rgba[o + 3] = spec.alpha || 175;
+    }
+  };
+  if (sh && F[sh.v]) { const a = F[sh.v], ix = IDX[sh.v]; paint(sh, k => a[ix[k]] * sh.scale); }
+  if (d) {
+    if (!sh && h.cols) paint(h, k => d[k]);
+    iso = isobars(d, IDENT, { scale: 1, every: h.every, base: h.base || 0, hl: false });
+  }
+  if (FLD.isobars && F.msl) { const p = isobars(F.msl, IDX.msl); iso.isoLines = p.lines; iso.hl = p.hl; }
+  const cv = new OffscreenCanvas(W, H);
+  cv.getContext("2d").putImageData(new ImageData(rgba, W, H), 0, 0);
+  return { blob: await cv.convertToBlob({ type: "image/png" }), ...iso, bold: h.bold, dash: h.dash, noData: !d };
+}
+
+/* ================= contours: isobars every 4 hPa with highs and lows, or heights ================= */
+function isobars(v, ix, opt = {}) {
+  // contour grid: the mean of 3x3 picture pixels (nearest model point each), in hPa (or dam)
+  let unit = opt.scale || 1;
+  const every = opt.every || 4;
+  if (!opt.scale) for (let k = 0; k < ix.length; k += 1009) if (v[ix[k]] > 2000) { unit = 0.01; break; }
+  const g = new Float32Array(CGW * CGH);
+  let lo = Infinity, hi = -Infinity;
+  for (let r = 0; r < CGH; r++) for (let c = 0; c < CGW; c++) {
+    let s = 0;
+    for (let dy = 0; dy < CS; dy++) for (let dx = 0; dx < CS; dx++) s += v[ix[(r * CS + dy) * W + c * CS + dx]];
+    const p = s * unit / (CS * CS);
+    g[r * CGW + c] = p;
+    if (p < lo) lo = p; if (p > hi) hi = p;
+  }
+  const CW = CGW, CH = CGH, lines = [];
+  const base = opt.base || 0;               // contour values are base + a whole number of "every"
+  for (let L = base + Math.ceil((lo - base) / every) * every; L <= hi; L += every) {
+    const segA = [], segB = [], pts = new Map();
+    const edgeKey = (r, c, e) => e === 0 ? (r * CW + c) * 2 : e === 2 ? ((r + 1) * CW + c) * 2 : e === 3 ? (r * CW + c) * 2 + 1 : (r * CW + c + 1) * 2 + 1;
+    for (let r = 0; r < CH - 1; r++) for (let c = 0; c < CW - 1; c++) {
+      const k = r * CW + c, v0 = g[k], v1 = g[k + 1], v2 = g[k + CW + 1], v3 = g[k + CW];
+      if (v0 !== v0 || v1 !== v1 || v2 !== v2 || v3 !== v3) continue;
+      const cs = (v0 >= L ? 8 : 0) | (v1 >= L ? 4 : 0) | (v2 >= L ? 2 : 0) | (v3 >= L ? 1 : 0);
+      if (cs === 0 || cs === 15) continue;
+      let pairs;
+      switch (cs) {
+        case 1: case 14: pairs = [[3, 2]]; break;
+        case 2: case 13: pairs = [[2, 1]]; break;
+        case 3: case 12: pairs = [[3, 1]]; break;
+        case 4: case 11: pairs = [[0, 1]]; break;
+        case 6: case 9: pairs = [[0, 2]]; break;
+        case 7: case 8: pairs = [[3, 0]]; break;
+        case 5: pairs = (v0 + v1 + v2 + v3) / 4 >= L ? [[3, 0], [2, 1]] : [[0, 1], [3, 2]]; break;
+        case 10: pairs = (v0 + v1 + v2 + v3) / 4 >= L ? [[0, 1], [3, 2]] : [[3, 0], [2, 1]]; break;
+      }
+      for (const [ea, eb] of pairs) {
+        for (const e of [ea, eb]) {
+          const key = edgeKey(r, c, e);
+          if (pts.has(key)) continue;
+          let x, y;
+          if (e === 0) { x = c + (L - v0) / (v1 - v0); y = r; }
+          else if (e === 1) { x = c + 1; y = r + (L - v1) / (v2 - v1); }
+          else if (e === 2) { x = c + (L - v3) / (v2 - v3); y = r + 1; }
+          else { x = c; y = r + (L - v0) / (v3 - v0); }
+          pts.set(key, [x, y]);
+        }
+        segA.push(edgeKey(r, c, ea)); segB.push(edgeKey(r, c, eb));
+      }
+    }
+    const n = segA.length, ends = new Map(), used = new Uint8Array(n);
+    for (let i = 0; i < n; i++) for (const k of [segA[i], segB[i]]) { const a = ends.get(k); if (a) a.push(i); else ends.set(k, [i]); }
+    const extend = chain => {
+      let k = chain[chain.length - 1];
+      for (;;) {
+        const a = ends.get(k);
+        let nx = -1;
+        for (const j of a) if (!used[j]) { nx = j; break; }
+        if (nx < 0) return;
+        used[nx] = 1;
+        k = segA[nx] === k ? segB[nx] : segA[nx];
+        chain.push(k);
+      }
+    };
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      used[i] = 1;
+      const chain = [segA[i], segB[i]];
+      extend(chain); chain.reverse(); extend(chain);
+      const out = new Float32Array(chain.length * 2);
+      chain.forEach((k, j) => { const [x, y] = pts.get(k); out[2 * j] = x; out[2 * j + 1] = y; });
+      lines.push({ lev: L, pts: out });
+    }
+  }
+  if (opt.hl === false) return { lines, hl: [] };
+  // highs and lows: extremes within about 1000 km, on a coarse copy of the grid
+  const S = 6, cw = Math.floor(CW / S), ch = Math.floor(CH / S), cg = new Float32Array(cw * ch), R = 8;
+  for (let r = 0; r < ch; r++) for (let c = 0; c < cw; c++) cg[r * cw + c] = g[(r * S + S / 2) * CW + c * S + S / 2];
+  const hl = [];
+  for (let r = 2; r < ch - 2; r++) for (let c = 2; c < cw - 2; c++) {
+    const v0 = cg[r * cw + c];
+    let isMax = true, isMin = true;
+    for (let dr = -R; dr <= R && (isMax || isMin); dr++) for (let dc = -R; dc <= R; dc++) {
+      if (!dr && !dc) continue;
+      const rr = r + dr, cc = c + dc;
+      if (rr < 0 || cc < 0 || rr >= ch || cc >= cw) continue;
+      const u = cg[rr * cw + cc];
+      if (u > v0 || (u === v0 && (dr < 0 || (dr === 0 && dc < 0)))) isMax = false;
+      if (u < v0 || (u === v0 && (dr < 0 || (dr === 0 && dc < 0)))) isMin = false;
+    }
+    if (isMax || isMin) hl.push({ x: c * S + S / 2, y: r * S + S / 2, v: Math.round(v0), h: isMax });
+  }
+  return { lines, hl };
+}
+
+/* ================= base map (land, sea, coast, borders, lat/lon lines) ================= */
+let LAND = null, BORDERS = null;
+async function loadBasemap() {
+  if (!window.topojson) throw new Error("could not load the map drawing library (topojson-client)");
+  const [land, countries] = await Promise.all([fetch(LAND_URL).then(r => r.json()), fetch(COUNTRIES_URL).then(r => r.json())]);
+  LAND = topojson.feature(land, land.objects.land);
+  BORDERS = topojson.mesh(countries, countries.objects.countries, (a, b) => a !== b);
+}
+// Hill shading, as on the UKV Browser: the Met Office global model's orography (height_of_orography, 10 km),
+// lit from the upper left (azimuth 315°, altitude 45°, heights exaggerated), black shadows and white highlights,
+// laid over the land only and kept faint
+let OROG = null;
+const RELIEF = { exaggerate: 15, strength: 2.2, opacity: 0.55 };   // the 10 km heights need more exaggeration than UKV's 1 km
+async function loadOrography() {
+  const H5 = await h5lib(), ref = newestRef("ukmo"), S = MODELS.ukmo.sources.find(s => s.mo);
+  const key = `${S.mo}/${moStamp(ref)}/${moStamp(ref)}-PT0000H00M-height_of_orography.nc`;
+  const r = await fetch(MO_BUCKETS[0] + key);
+  if (!r.ok) throw new Error(`no orography file (HTTP ${r.status})`);
+  H5.FS.writeFile("orog.nc", new Uint8Array(await r.arrayBuffer()));
+  const f = new H5.File("orog.nc", "r");
+  try {
+    for (const k of f.keys()) {
+      const ds = f.get(k);
+      if (ds && ds.shape && ds.shape.length === 2 && ds.shape[0] === S.grid.ny && ds.shape[1] === S.grid.nx) { OROG = { v: ds.value, g: S.grid }; break; }
+    }
+  } finally { f.close(); H5.FS.unlink("orog.nc"); }
+  if (!OROG) throw new Error("orography field not found");
+}
+function orogAt(lat, lon) {          // bilinear height (m)
+  const g = OROG.g, fy = (lat - g.lat0) / g.dlat;
+  let fx = (lon - g.lon0) / g.dlon;
+  fx = ((fx % g.nx) + g.nx) % g.nx;
+  const y0 = Math.max(0, Math.min(g.ny - 2, Math.floor(fy))), x0 = Math.floor(fx), x1 = (x0 + 1) % g.nx, ty = Math.min(1, Math.max(0, fy - y0)), tx = fx - x0, v = OROG.v;
+  const a = v[y0 * g.nx + x0], b = v[y0 * g.nx + x1], c = v[(y0 + 1) * g.nx + x0], d = v[(y0 + 1) * g.nx + x1];
+  return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+}
+function reliefCanvas(w, h) {
+  const rw = Math.max(2, Math.round(w / 2)), rh = Math.max(2, Math.round(h / 2));
+  const e = new Float32Array(rw * rh), kf = new Float32Array(rw * rh);
+  for (let r = 0; r < rh; r++) for (let c = 0; c < rw; c++) {
+    const X = V.xmin + (c + 0.5) / rw * (V.xmax - V.xmin), Y = V.ymin + (r + 0.5) / rh * (V.ymax - V.ymin);
+    const [la, lo] = unproj(X, Y);
+    e[r * rw + c] = Math.max(0, orogAt(la, lo));
+    kf[r * rw + c] = 1 + X * X + Y * Y;           // stereographic scale factor
+  }
+  const px = (V.xmax - V.xmin) / rw * 2 * 6371000;  // metres per relief pixel at the pole (divide by the scale factor)
+  const img = new ImageData(rw, rh), d = img.data;
+  const Lx = -0.5, Ly = 0.5, Lz = Math.SQRT1_2;    // light from the upper left of the screen, 45° up
+  for (let r = 1; r < rh - 1; r++) for (let c = 1; c < rw - 1; c++) {
+    const k = r * rw + c, step = 2 * px / kf[k];
+    const ex = RELIEF.exaggerate * (e[k + 1] - e[k - 1]) / step, ey = -RELIEF.exaggerate * (e[k + rw] - e[k - rw]) / step;
+    const s = (-ex * Lx - ey * Ly + Lz) / Math.sqrt(ex * ex + ey * ey + 1) - Lz;
+    const a = Math.min(1, Math.abs(s) * RELIEF.strength) * RELIEF.opacity * 255, o = k * 4;
+    const v = s > 0 ? 255 : 0;
+    d[o] = v; d[o + 1] = v; d[o + 2] = v; d[o + 3] = a;
+  }
+  const cv = document.createElement("canvas"); cv.width = rw; cv.height = rh;
+  cv.getContext("2d").putImageData(img, 0, 0);
+  return cv;
+}
+let baseCv = null, topCv = null, sizeKey = "";
+let V = { ...ASXX };            // the box shown in the window (ASXX widened to the window's shape)
+function toPx(lon, lat, w, h) {
+  const [X, Y] = proj(lon, lat);
+  return [(X - V.xmin) / (V.xmax - V.xmin) * w, (Y - V.ymin) / (V.ymax - V.ymin) * h];
+}
+function polygons(geo) {          // every polygon (list of rings) in a GeoJSON object
+  const out = [];
+  const add = g => { if (!g) return; if (g.type === "Polygon") out.push(g.coordinates); else if (g.type === "MultiPolygon") out.push(...g.coordinates);
+    else if (g.type === "GeometryCollection") g.geometries.forEach(add); else if (g.type === "Feature") add(g.geometry);
+    else if (g.type === "FeatureCollection") g.features.forEach(add); };
+  add(geo);
+  return out;
+}
+function buildBase(w, h, dpr) {
+  baseCv = document.createElement("canvas"); baseCv.width = w; baseCv.height = h;
+  topCv = document.createElement("canvas"); topCv.width = w; topCv.height = h;
+  const b = baseCv.getContext("2d"), t = topCv.getContext("2d");
+  b.fillStyle = SEA_COLOUR; b.fillRect(0, 0, w, h);
+  const ringPath = (ctx, ring) => {
+    ring.forEach(([lo, la], i) => { const [x, y] = toPx(lo, Math.max(la, -60), w, h); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.closePath();
+  };
+  if (LAND) {
+    const polys = polygons(LAND).filter(p => p[0].some(([, la]) => la > -50));
+    b.fillStyle = LAND_COLOUR;
+    for (const p of polys) { b.beginPath(); for (const ring of p) ringPath(b, ring); b.fill("evenodd"); }
+    if (OROG) {                                   // hill shading on the land only
+      b.save();
+      b.beginPath();
+      for (const p of polys) for (const ring of p) ringPath(b, ring);
+      b.clip("evenodd");
+      b.imageSmoothingEnabled = true;
+      b.drawImage(reliefCanvas(w, h), 0, 0, w, h);
+      b.restore();
+    }
+    t.strokeStyle = "#000"; t.lineWidth = 2 * dpr; t.lineJoin = "round";      // coasts: the boldest lines on the map
+    t.beginPath();
+    for (const p of polys) for (const ring of p) ringPath(t, ring);
+    t.stroke();
+  }
+  if (BORDERS) {
+    t.strokeStyle = "#333"; t.lineWidth = 0.8 * dpr; t.setLineDash([5 * dpr, 3 * dpr]);
+    t.beginPath();
+    for (const line of BORDERS.coordinates) line.forEach(([lo, la], i) => { const [x, y] = toPx(lo, la, w, h); if (i) t.lineTo(x, y); else t.moveTo(x, y); });
+    t.stroke();
+    t.setLineDash([]);
+  }
+  // lat/lon lines
+  const G = CONFIG.gridEvery;
+  t.strokeStyle = "#666"; t.lineWidth = 0.5 * dpr; t.setLineDash([4 * dpr, 3 * dpr]);
+  t.beginPath();
+  for (let lon = -180; lon < 180; lon += G) for (let la = 0; la <= 90 - G; la += 1) {
+    const [x, y] = toPx(lon, la, w, h); if (la) t.lineTo(x, y); else t.moveTo(x, y);
+  }
+  for (let la = G; la < 90; la += G) for (let lon = -180; lon <= 180; lon += 1) {
+    const [x, y] = toPx(lon, la, w, h); if (lon > -180) t.lineTo(x, y); else t.moveTo(x, y);
+  }
+  t.stroke(); t.setLineDash([]);
+  // labels: latitudes along latLabelLon, longitudes where the lines leave the left, bottom and right edges
+  t.font = `${10 * dpr}px "Segoe UI", system-ui, sans-serif`; t.textBaseline = "middle";
+  const label = (txt, x, y, align) => {
+    const tw = t.measureText(txt).width, pad = 2 * dpr;
+    let x0 = align === "left" ? x : align === "right" ? x - tw - 2 * pad : x - tw / 2 - pad;
+    x0 = Math.max(1, Math.min(w - tw - 2 * pad - 1, x0));
+    const y0 = Math.max(1, Math.min(h - 13 * dpr, y - 6.5 * dpr));
+    t.fillStyle = "rgba(255,255,255,.75)"; t.fillRect(x0, y0, tw + 2 * pad, 13 * dpr);
+    t.fillStyle = "#333"; t.fillText(txt, x0 + pad, y0 + 6.5 * dpr);
+  };
+  for (let la = G * 2; la < 90; la += G) {
+    const [x, y] = toPx(CONFIG.latLabelLon, la, w, h);
+    if (x > 0 && x < w && y > 20 * dpr && y < h - 10 * dpr) label(`${la}°N`, x, y, "centre");
+  }
+  const lonTxt = lon => lon === 0 || lon === 180 || lon === -180 ? `${Math.abs(lon)}°` : `${Math.abs(lon)}°${lon < 0 ? "W" : "E"}`;
+  const edge = (pts, place) => {
+    let prev = null;
+    for (const [X, Y] of pts) {
+      const lon = unproj(X, Y)[1];
+      if (prev !== null && Math.floor(prev / G) !== Math.floor(lon / G) && Math.abs(lon - prev) < 90) {
+        const L = Math.round(Math.max(prev, lon) / G) * G;
+        const [x, y] = [(X - V.xmin) / (V.xmax - V.xmin) * w, (Y - V.ymin) / (V.ymax - V.ymin) * h];
+        place(lonTxt(((L + 540) % 360) - 180), x, y);
+      }
+      prev = lon;
+    }
+  };
+  const N = 800, lin = (a, b) => Array.from({ length: N + 1 }, (_, i) => a + (b - a) * i / N);
+  edge(lin(V.xmin, V.xmax).map(X => [X, V.ymax]), (s, x) => label(s, x, h - 8 * dpr, "centre"));
+  edge(lin(V.ymin, V.ymax).map(Y => [V.xmin, Y]), (s, x, y) => label(s, 2 * dpr, y, "left"));
+  edge(lin(V.ymin, V.ymax).map(Y => [V.xmax, Y]), (s, x, y) => label(s, w - 2 * dpr, y, "right"));
+}
+
+/* ================= drawing ================= */
+// canvas / ctx = the one being drawn on: the full-size map, or (4 panel) each quarter in turn
+const mainCv = $("map"), mainCtx = mainCv.getContext("2d");
+let canvas = mainCv, ctx = mainCtx;
+const QUAD_ORDER = ["ifs", "aifs", "ukmo", "gfs"];      // 4 panel: top left, top right, bottom left, bottom right
+const QUAD = [...document.querySelectorAll(".qcell")].map(el => {
+  const cv = el.querySelector("canvas");
+  return { el, cv, ctx: cv.getContext("2d"), title: el.querySelector(".title") };
+});
+let mapW = 0, mapH = 0, dpr = 1;
+function layout() {
+  const box = $("maps").getBoundingClientRect();
+  if (box.width < 20 || box.height < 20) return;          // window hidden or tiny: wait for a resize
+  mapW = Math.floor(box.width); mapH = Math.floor(box.height);
+  dpr = window.devicePixelRatio || 1;
+  document.body.classList.toggle("quad", isQuad());
+  const GAP = 2;                                          // black line between the quarters
+  const pw = isQuad() ? Math.floor((mapW - GAP) / 2) : mapW, ph = isQuad() ? Math.floor((mapH - GAP) / 2) : mapH;
+  panelW = pw; panelH = ph;
+  VH = widen(ASXX, pw / ph); V = zoomBox();
+  const size = cv => { Object.assign(cv.style, { width: pw + "px", height: ph + "px" });
+    cv.width = Math.round(pw * dpr); cv.height = Math.round(ph * dpr); };
+  if (isQuad()) QUAD.forEach((q, i) => {
+    Object.assign(q.el.style, { left: (i % 2 ? pw + GAP : 0) + "px", top: (i > 1 ? ph + GAP : 0) + "px", width: pw + "px", height: ph + "px" });
+    size(q.cv);
+  });
+  else size(mainCv);
+  const cw = Math.round(pw * dpr), ch = Math.round(ph * dpr);
+  const key = `${cw}x${ch}|${!!LAND}|${!!OROG}`;
+  if (key !== sizeKey) { sizeKey = key; buildBase(cw, ch, dpr); baseV = { ...V }; }
+  else if (!sameBox(baseV, V)) rebuildBaseSoon();
+}
+
+/* ================= zoom and pan ================= */
+// The whole map (every quarter in 4 panel) shows the box V. Home = VH, the ASXX box widened to the window's
+// shape. Zoom = how many times smaller V is than VH; (zx, zy) = its centre in map units (null = home centre).
+// Mouse wheel / + and − zoom about the pointer (or the middle), drag pans, double-click zooms in, Home (H) resets.
+// While zooming, the coasts and grid drawn for the last view are stretched to fit; they're drawn again sharp
+// a moment after the zooming stops.
+let VH = { ...ASXX }, zoom = 1, zx = null, zy = null, panelW = 1, panelH = 1, baseV = null, baseTimer = null;
+const ZOOM_MAX = 12;
+const sameBox = (a, b) => !!a && !!b && a.xmin === b.xmin && a.xmax === b.xmax && a.ymin === b.ymin && a.ymax === b.ymax;
+function zoomBox() {
+  zoom = Math.min(ZOOM_MAX, Math.max(1, zoom));
+  const w = (VH.xmax - VH.xmin) / zoom, h = (VH.ymax - VH.ymin) / zoom;
+  let cx = zx === null ? (VH.xmin + VH.xmax) / 2 : zx, cy = zy === null ? (VH.ymin + VH.ymax) / 2 : zy;
+  cx = Math.min(VH.xmax - w / 2, Math.max(VH.xmin + w / 2, cx));        // stay inside the home view
+  cy = Math.min(VH.ymax - h / 2, Math.max(VH.ymin + h / 2, cy));
+  if (zoom === 1) { zx = zy = null; } else { zx = cx; zy = cy; }
+  return { xmin: cx - w / 2, xmax: cx + w / 2, ymin: cy - h / 2, ymax: cy + h / 2 };
+}
+function rebuildBaseSoon() {
+  clearTimeout(baseTimer);
+  baseTimer = setTimeout(() => {
+    if (!baseCv || sameBox(baseV, V)) return;
+    buildBase(baseCv.width, baseCv.height, dpr); baseV = { ...V }; draw();
+  }, 200);
+}
+let drawQueued = false;
+function viewChanged() {
+  V = zoomBox();
+  $("maps").classList.toggle("zoomed", zoom > 1);
+  $("home").classList.toggle("on", zoom > 1);
+  if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; draw(); }); }
+  rebuildBaseSoon();
+}
+// zoom by f, keeping the point at (fx, fy) (0-1 across / down a map) where it is
+function zoomAt(f, fx = 0.5, fy = 0.5) {
+  const X = V.xmin + fx * (V.xmax - V.xmin), Y = V.ymin + fy * (V.ymax - V.ymin);
+  zoom = Math.min(ZOOM_MAX, Math.max(1, zoom * f));
+  const w = (VH.xmax - VH.xmin) / zoom, h = (VH.ymax - VH.ymin) / zoom;
+  zx = X - (fx - 0.5) * w; zy = Y - (fy - 0.5) * h;
+  viewChanged();
+}
+function goHome() { zoom = 1; zx = zy = null; viewChanged(); }
+// where the pointer is, as a fraction across / down the map it's over (4 panel: whichever quarter)
+function pointerFrac(e) {
+  const els = isQuad() ? QUAD.map(q => q.el) : [$("maps")];
+  for (const el of els) {
+    const b = el.getBoundingClientRect();
+    if (e.clientX >= b.left && e.clientX <= b.left + panelW && e.clientY >= b.top && e.clientY <= b.top + panelH)
+      return [(e.clientX - b.left) / panelW, (e.clientY - b.top) / panelH];
+  }
+  return [0.5, 0.5];
+}
+$("maps").addEventListener("wheel", e => {
+  e.preventDefault();
+  const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);   // Firefox gives lines
+  zoomAt(Math.exp(-Math.max(-300, Math.min(300, d)) * 0.002), ...pointerFrac(e));
+}, { passive: false });
+$("maps").addEventListener("dblclick", e => { e.preventDefault(); zoomAt(2, ...pointerFrac(e)); });
+let drag = null;
+$("maps").addEventListener("pointerdown", e => {
+  if (e.button !== 0 || zoom <= 1) return;
+  drag = { x: e.clientX, y: e.clientY, cx: (V.xmin + V.xmax) / 2, cy: (V.ymin + V.ymax) / 2 };
+  $("maps").setPointerCapture(e.pointerId); $("maps").classList.add("dragging");
+});
+$("maps").addEventListener("pointermove", e => {
+  if (!drag) return;
+  zx = drag.cx - (e.clientX - drag.x) / panelW * (V.xmax - V.xmin);
+  zy = drag.cy - (e.clientY - drag.y) / panelH * (V.ymax - V.ymin);
+  viewChanged();
+});
+const endDrag = () => { drag = null; $("maps").classList.remove("dragging"); };
+$("maps").addEventListener("pointerup", endDrag);
+$("maps").addEventListener("pointercancel", endDrag);
+$("zoomIn").onclick = () => { zoomAt(1.5); $("zoomIn").blur(); };
+$("zoomOut").onclick = () => { zoomAt(1 / 1.5); $("zoomOut").blur(); };
+$("home").onclick = () => { goHome(); $("home").blur(); };
+// the coasts, relief and grid (drawn for the box baseV) stretched onto the box shown now
+function blitBase(cv) {
+  if (sameBox(baseV, V) || !baseV) { ctx.drawImage(cv, 0, 0); return; }
+  const sx = canvas.width / (V.xmax - V.xmin), sy = canvas.height / (V.ymax - V.ymin);
+  ctx.drawImage(cv, (baseV.xmin - V.xmin) * sx, (baseV.ymin - V.ymin) * sy, (baseV.xmax - baseV.xmin) * sx, (baseV.ymax - baseV.ymin) * sy);
+}
+// pictures are kept as PNGs; a few are kept unpacked for drawing
+const bitmaps = new Map();
+function bitmap(key, blob) {
+  let e = bitmaps.get(key);
+  if (e) { bitmaps.delete(key); bitmaps.set(key, e); return e; }
+  e = { bmp: null, p: createImageBitmap(blob).then(b => { e.bmp = b; return b; }) };
+  bitmaps.set(key, e);
+  while (bitmaps.size > (isQuad() ? 64 : 24)) { const [k, old] = bitmaps.entries().next().value; bitmaps.delete(k); old.p.then(b => b.close()); }
+  return e;
+}
+function draw() {
+  if (!baseCv || !baseCv.width || !baseCv.height) layout();
+  if (!isQuad()) { canvas = mainCv; ctx = mainCtx; drawPanel(effModel(), null); return; }
+  // 4 panel: IFS top left, AIFS top right, Met Office bottom left, GFS bottom right - same run, same time
+  QUAD.forEach((q, i) => { canvas = q.cv; ctx = q.ctx; drawPanel(QUAD_ORDER[i], q); });
+  canvas = mainCv; ctx = mainCtx;
+  const vt = STEPS[step()];
+  $("stamp").textContent = vt !== undefined ? `VT: ${longTime(new Date(vt))}` : "Loading…";
+  $("lead").textContent = vt !== undefined && curRef ? `T+${Math.round((vt - curRef) / HOUR)} from ${hh(new Date(curRef))}` : "";
+  $("credit").textContent = "ECMWF open data (CC BY 4.0) · Met Office (CC BY-SA 4.0) via Open-Meteo & MO bucket · NOAA NCEP · Natural Earth";
+  if (!fatal && !startupNote) hideNote();
+}
+// one map: the model em, on the canvas in canvas / ctx; q = the quarter (4 panel), or null for the full-size map
+function drawPanel(em, q) {
+  const canDraw = baseCv && baseCv.width && baseCv.height;
+  const s = step(), vt = STEPS[s], M = modelInfo(em), FLD = FIELDS[curField], run = runOf(em, curRef);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (canDraw) {
+    if (!sameBox(baseV, V)) { ctx.fillStyle = SEA_COLOUR; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    blitBase(baseCv);
+  }
+  let res = null, note = "";
+  if (!run && curRef) note = curRef > newestRef(em) ? "not published yet" : "not available";
+  else if (run && vt !== undefined) {
+    if (!has(run, vt)) note = vt < run.ref ? "before this run" : "not in this run";
+    else {
+      res = results.get(jobKey(em, curField, run.ref, vt));
+      if (!res) note = "loading…";
+      else if (res.failed) { note = "could not load"; res = null; }
+    }
+  }
+  if (res && canDraw) {
+    const key = jobKey(em, curField, run.ref, vt), e = bitmap(key, res.blob);
+    if (e.bmp) { const d = dataRect(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.drawImage(e.bmp, d.x, d.y, d.w, d.h); }
+    else e.p.then(() => { if (STEPS[step()] === vt && runOf(q ? em : effModel(), curRef) === run) draw(); });
+  }
+  // symbols over another chart: from the symbols field for the same model, run and time (if loaded yet)
+  const over = res && showSymOverlay() ? results.get(jobKey(em, "ppnsym", run.ref, vt)) : null;
+  if (canDraw) {
+    blitBase(topCv);
+    if (res) { const sym = res.sym || (over && over.sym); if (sym) drawSymbols(sym); drawIsobars(res); }
+  }
+  // title and messages
+  // (4 panel: shorter - the field and valid time are in the bar, the run time is the same in every panel)
+  let t = q ? `${M.name} · ${curRef ? runName(curRef) + " run" : ""}`
+            : `${M.name}${FLD.short && em !== "cmp" ? ` · ${FLD.short}` : ""} · ${curRef ? runName(curRef) + " run" : ""}`;
+  if (!run && curRef) t += ` <span class="sub">— ${note}</span>`;
+  else if (run && vt !== undefined) {
+    const lead = Math.round((vt - run.ref) / HOUR);
+    t += ` · T+${lead} <span class="sub">${q ? "" : `· ${longTime(new Date(vt))}`}`;
+    if (note) t += ` — ${note}`;
+    else if (res && res.noData) t += ` · no data for this time`;
+    else if (em === "cmp" && res && res.partial) t += ` · one model not published yet for this time (will be fetched when it is)`;
+    else if (FLD.vars.includes("ppn") && res && res.partial) t += ` · precipitation not published yet (will be fetched when it is)`;
+    else if (FLD.vars.includes("ppn") && res && res.noPpn) t += ` · no precipitation data for this time`;
+    else if (FLD.vars.includes("ppn") && res && M.ppnNote) t += ` · ${M.ppnNote}`;
+    else if (showSymOverlay() && res && !over) t += ` · precipitation symbols loading…`;
+    else if (showSymOverlay() && over && M.ppnNote) t += ` · symbols: ${M.ppnNote}`;
+    t += "</span>";
+  }
+  if (q) {
+    q.title.innerHTML = t;
+    // what's missing, in the middle of the quarter
+    const msg = !run && curRef ? `No ${M.button} ${runName(curRef)} run ${note === "not published yet" ? "yet" : ""}`
+              : note === "loading…" ? "Loading…" : note ? note[0].toUpperCase() + note.slice(1) : "";
+    if (msg) {
+      ctx.font = `600 ${15 * dpr}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const w = ctx.measureText(msg).width + 30 * dpr, x = canvas.width / 2, y = canvas.height / 2;
+      ctx.fillStyle = "rgba(0,0,0,.75)"; ctx.fillRect(x - w / 2, y - 18 * dpr, w, 36 * dpr);
+      ctx.fillStyle = "#f2c94c"; ctx.fillText(msg, x, y);
+    }
+    return;
+  }
+  $("title").innerHTML = t;
+  $("stamp").textContent = vt !== undefined ? `VT: ${longTime(new Date(vt))}` : "Loading…";
+  $("lead").textContent = vt !== undefined && curRef ? `T+${Math.round((vt - curRef) / HOUR)} from ${hh(new Date(curRef))}` : "";
+  $("credit").textContent = `${M.credit} · Met Office orography · Natural Earth`;
+  if (!run && curRef && !fatal && !startupNote)
+    showNote(`No ${M.button} ${runName(curRef)} run`, note === "not published yet"
+      ? "It hasn't come in yet - it will appear here when it does. Pick another run time or model meanwhile."
+      : "This model has no run at this time. Pick another run time or model.");
+  else if (note === "loading…" && !fatal) showNote("Loading…", `${M.name} ${runName(run.ref)} run, ${longTime(new Date(vt))}`);
+  else if (!fatal && !startupNote) hideNote();
+}
+function dataRect() {             // where the data pictures go on the canvas (device pixels)
+  const sx = canvas.width / (V.xmax - V.xmin), sy = canvas.height / (V.ymax - V.ymin);
+  return { x: (A.xmin - V.xmin) * sx, y: (A.ymin - V.ymin) * sy, w: (A.xmax - A.xmin) * sx, h: (A.ymax - A.ymin) * sy };
+}
+// precipitation symbols, drawn sharp at screen resolution: a dot for rain, * for snow, in the radar colour for the
+// rate; a thin dark outline keeps the light colours visible on cloud and sea. Size grows a little with the spacing.
+function drawSymbols(sym) {
+  // staggered rows (every other row shifted half a step, like a honeycomb): more symbols than a square grid
+  // for the same distance between neighbours, so they can be packed closer without running together
+  const d = dataRect(), sx = d.w / W, sy = d.h / H, u = SYM_STEP * sx;
+  const ey = Math.max(1, Math.round(SYM_GAP * dpr / u)), ex = Math.max(2, Math.round(ey * 1.5));
+  const gap = Math.min(ex * u, Math.hypot(ex * u / 2, ey * u)), small = gap < 6 * dpr;
+  const r = Math.max(1.0 * dpr, Math.min(2.6 * dpr, gap * 0.22)), s = Math.min(gap * 0.38, Math.max(1.9 * dpr, r * 1.5));
+  for (let b = 0; b < RADAR.length; b++) {
+    const dots = new Path2D(), stars = new Path2D();
+    for (let gy = 0, row = 0; gy < sym.gh; gy += ey, row++) for (let gx = row % 2 ? Math.round(ex / 2) : 0; gx < sym.gw; gx += ex) {
+      const c = sym.code[gy * sym.gw + gx];
+      if (c < 0 || (c & 15) !== b) continue;
+      const x = d.x + (gx * SYM_STEP + (SYM_STEP >> 1) + 0.5) * sx, y = d.y + (gy * SYM_STEP + (SYM_STEP >> 1) + 0.5) * sy;
+      if (c & 16) {                    // six-armed asterisk
+        for (let a = 0; a < 3; a++) {
+          const t = a * Math.PI / 3 + Math.PI / 2, cx = Math.cos(t) * s, cy = Math.sin(t) * s;
+          stars.moveTo(x - cx, y - cy); stars.lineTo(x + cx, y + cy);
+        }
+      } else { dots.moveTo(x + r, y); dots.arc(x, y, r, 0, 2 * Math.PI); }
+    }
+    const col = RADAR[b][1];
+    // thinner lines and outlines when the symbols are close together
+    ctx.lineWidth = (small ? 0.45 : 0.6) * dpr; ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.fillStyle = col;
+    ctx.fill(dots); ctx.stroke(dots);
+    ctx.lineCap = "round";
+    ctx.lineWidth = (small ? 1.7 : 2.2) * dpr; ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.stroke(stars);
+    ctx.lineWidth = (small ? 0.95 : 1.2) * dpr; ctx.strokeStyle = col; ctx.stroke(stars);
+    ctx.lineCap = "butt";
+  }
+}
+function drawIsobars(res) {
+  const d = dataRect(), sx = d.w / W, sy = d.h / H;
+  const px = x => d.x + (CS * x + CS / 2) * sx, py = y => d.y + (CS * y + CS / 2) * sy;
+  ctx.strokeStyle = "#111"; ctx.lineJoin = "round";
+  for (const { lev, pts } of res.lines) {
+    // isobars all the same (1.2); a field's chosen value (0 °C, 564 dam...) bold; everything thinner than the coasts (2)
+    ctx.lineWidth = (res.bold === undefined ? 1.2 : lev === res.bold ? 1.7 : 1) * dpr;
+    ctx.setLineDash(res.dash ? res.dash.map(x => x * dpr) : []);
+    ctx.beginPath();
+    for (let j = 0; j < pts.length; j += 2) { const x = px(pts[j]), y = py(pts[j + 1]); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // isobars drawn over a shaded field (θw + MSLP): solid, all the same thickness as on the MSLP chart
+  for (const { pts } of res.isoLines || []) {
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.beginPath();
+    for (let j = 0; j < pts.length; j += 2) { const x = px(pts[j]), y = py(pts[j + 1]); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.stroke();
+  }
+  // second model's isobars (IFS v AIFS): dashed, same thickness
+  ctx.setLineDash([7 * dpr, 4 * dpr]);
+  for (const { pts } of res.dashLines || []) {
+    ctx.lineWidth = 1.2 * dpr;
+    ctx.beginPath();
+    for (let j = 0; j < pts.length; j += 2) { const x = px(pts[j]), y = py(pts[j + 1]); if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // labels on longer lines, kept apart (isobars first, then the field's own contours); then H and L
+  const halo = (txt, x, y, font, colour) => {
+    ctx.font = font; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.lineWidth = 3 * dpr; ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.strokeText(txt, x, y);
+    ctx.fillStyle = colour; ctx.fillText(txt, x, y);
+  };
+  const placed = [], gap = 70 * dpr;
+  const hlPts = res.hl.map(h => [px(h.x), py(h.y)]);
+  const groups = res.isoLines ? [[res.isoLines, `700 ${10.5 * dpr}px`, "#000"], [res.lines, `400 ${9.5 * dpr}px`, "#333"]]
+               : res.dashLines ? [[res.lines, `600 ${10 * dpr}px`, "#111"], [res.dashLines, `italic 400 ${10 * dpr}px`, "#444"]]
+               : [[res.lines, `600 ${10 * dpr}px`, "#111"]];
+  for (const [lines, weight, colour] of groups) for (const { lev, pts } of lines) {
+    const n = pts.length / 2;
+    if (n < 30) continue;
+    for (const f of n > 400 ? [0.2, 0.5, 0.8] : n > 150 ? [0.3, 0.7] : [0.5]) {
+      const j = Math.floor(n * f), x = px(pts[2 * j]), y = py(pts[2 * j + 1]);
+      if (x < 20 * dpr || y < 40 * dpr || x > canvas.width - 20 * dpr || y > canvas.height - 20 * dpr) continue;
+      if (placed.some(([a, b]) => Math.hypot(a - x, b - y) < gap) || hlPts.some(([a, b]) => Math.hypot(a - x, b - y) < 30 * dpr)) continue;
+      placed.push([x, y]);
+      halo(String(lev), x, y, `${weight} "Segoe UI", system-ui, sans-serif`, colour);
+    }
+  }
+  for (const h of res.hl) {
+    const x = px(h.x), y = py(h.y), col = h.h ? "#1d4ed8" : "#c53030";
+    halo(h.h ? "H" : "L", x, y - 5 * dpr, `700 ${20 * dpr}px "Segoe UI", system-ui, sans-serif`, col);
+    halo(String(h.v), x, y + 10 * dpr, `700 ${10 * dpr}px "Segoe UI", system-ui, sans-serif`, col);
+  }
+  // second model's highs and lows: smaller, italic
+  for (const h of res.hl2 || []) {
+    const x = px(h.x), y = py(h.y), col = h.h ? "#1d4ed8" : "#c53030";
+    halo(h.h ? "H" : "L", x, y - 4 * dpr, `italic 600 ${14 * dpr}px "Segoe UI", system-ui, sans-serif`, col);
+    halo(String(h.v), x, y + 8 * dpr, `italic 600 ${9 * dpr}px "Segoe UI", system-ui, sans-serif`, col);
+  }
+}
+let startupNote = true;
+function showNote(big, small, err) {
+  $("noteBig").textContent = big; $("noteSmall").textContent = small || "";
+  $("noteSmall").className = err ? "small err" : "small";
+  $("note").style.display = "block";
+}
+function hideNote() { $("note").style.display = "none"; }
+function drawLegend() {
+  drawLegendMain();
+  if (!showSymOverlay()) return;
+  // compact key for the precipitation symbols laid over this chart
+  let h = `<div class="h">Precip rate, mm/h</div>`;
+  for (let i = RADAR.length - 1; i >= 0; i--) {
+    const [lo, col] = RADAR[i], hi = RADAR[i + 1] && RADAR[i + 1][0];
+    h += `<div class="item"><span style="color:${col};font-weight:900;width:24px;flex:none;text-shadow:0 0 1px #000">● ✱</span>${hi ? `${lo}–${hi}` : `≥ ${lo}`}</div>`;
+  }
+  h += `<div class="h" style="font-weight:normal">● rain &nbsp;✱ snow</div>`;
+  $("legend").insertAdjacentHTML("beforeend", h);
+}
+function drawLegendMain() {
+  const FLD = FIELDS[curField];
+  if (FLD.diff) {                  // IFS v AIFS: difference key, each colour labelled with the value it starts at
+    const g = FLD.diff, sw = c => `<span class="sw" style="background:rgba(${c[0]},${c[1]},${c[2]},${200 / 255})"></span>`;
+    let h = `<div class="h">IFS − AIFS, hPa</div>`;
+    for (let i = g.pos.length - 1; i >= 0; i--) h += `<div class="item">${sw(g.pos[i])}+${g.start + i}</div>`;
+    h += `<div class="item"><span class="sw" style="background:transparent"></span>−${g.start} to +${g.start}: clear</div>`;
+    for (let i = 0; i < g.neg.length; i++) h += `<div class="item">${sw(g.neg[i])}−${g.start + i}</div>`;
+    h += `<div class="h" style="font-weight:normal">1 hPa steps · red = IFS higher,<br>purple = AIFS higher</div>`;
+    h += `<div class="h" style="font-weight:normal">Isobars every 4 hPa:<br>solid IFS, dashed AIFS</div>`;
+    $("legend").innerHTML = h;
+    return;
+  }
+  if (FLD.scalar) {
+    const g = FLD.scalar, n = g.cols ? g.cols.length : 0, num = x => String(x).replace("-", "−");
+    if (!n) {          // contours only (perhaps over another field's shading)
+      let h = "";
+      const sh = FLD.shade;
+      if (sh) {
+        h += `<div class="h">${sh.name}, ${sh.unit}</div>`;
+        for (let i = sh.gradient.length - 1; i >= 0; i--)
+          h += `<div class="item"><span class="sw" style="background:${sh.gradient[i][1]}"></span>${num(Math.round(sh.gradient[i][0]))}</div>`;
+        h += `<div class="h" style="font-weight:normal">${sh.band} unit steps</div>`;
+      }
+      h += `<div class="h">${FLD.short.split(" + ")[0]}</div><div class="item">Contours every ${g.every} ${g.unit}</div>`;
+      $("legend").innerHTML = h;
+      return;
+    }
+    if (g.gradient) {  // smooth scheme: show its colour stops
+      let h = `<div class="h">${FLD.short}, ${g.unit}</div>`;
+      for (let i = g.gradient.length - 1; i >= 0; i--)
+        h += `<div class="item"><span class="sw" style="background:${g.gradient[i][1]}"></span>${num(g.gradient[i][0])}</div>`;
+      h += `<div class="h" style="font-weight:normal">${g.band} ${g.unit} steps, ${g.dash ? "dotted " : ""}contours every ${g.every} ${g.unit}${g.bold === 0 ? ", 0 bold" : ""}</div>`;
+      if (FLD.isobars) h += `<div class="h" style="font-weight:normal">Solid lines: isobars every 4 hPa</div>`;
+      $("legend").innerHTML = h;
+      return;
+    }
+    let h = `<div class="h">${FLD.short}, ${g.unit}</div>`;
+    for (let b = n - 1; b >= 0; b--) {
+      const c = g.cols[b], lo = g.lo + (b - 1) * g.band;
+      const label = b === n - 1 ? `≥ ${num(g.hi)}` : b === 0 ? `< ${num(g.lo)}` : lo < 0 ? `${num(lo)} to ${num(lo + g.band)}` : `${lo}–${lo + g.band}`;
+      h += `<div class="item"><span class="sw" style="background:rgba(${c[0]},${c[1]},${c[2]},${175 / 255})"></span>${label}</div>`;
+    }
+    h += `<div class="h" style="font-weight:normal">Contours every ${g.every} ${g.unit}${g.bold === 0 ? ", 0 bold" : ""}</div>`;
+    $("legend").innerHTML = h;
+    return;
+  }
+  let h = `<div class="h">Total cloud</div>`;
+  for (let i = CLOUD_KEY.length - 1; i >= 0; i--) {
+    const c = CLOUD_KEY[i].rgba;
+    h += `<div class="item"><span class="sw" style="background:rgba(${c[0]},${c[1]},${c[2]},${c[3] / 255})"></span>${CLOUD_KEY[i].name}</div>`;
+  }
+  h += `<div class="h">Precip rate, mm/h</div>`;
+  for (let i = RADAR.length - 1; i >= 0; i--) {
+    const [lo, col] = RADAR[i], hi = RADAR[i + 1] && RADAR[i + 1][0];
+    const mark = FLD.symbols
+      ? `<span style="color:${col};font-weight:900;width:24px;flex:none;text-shadow:0 0 1px #000">● ✱</span>`
+      : `<span class="sw" style="background:${col}"></span>`;
+    h += `<div class="item">${mark}${hi ? `${lo}–${hi}` : `≥ ${lo}`}</div>`;
+  }
+  if (FLD.symbols) h += `<div class="h" style="font-weight:normal">● rain &nbsp;✱ snow</div>`;
+  h += `<div class="h" style="font-weight:normal">Isobars every 4 hPa</div>`;
+  $("legend").innerHTML = h;
+}
+
+/* ================= progress ================= */
+let readyUpto = -1;
+function progress() {
+  const em = effModel(), run = runOf(em, curRef);
+  readyUpto = -1;
+  // (4 panel: ready only once every model that has the run has the time loaded)
+  const ready = isQuad() ? quadModels().map(m => [m, runOf(m, curRef)]) : run ? [[em, run]] : [];
+  if (ready.length) while (readyUpto < STEPS.length - 1) {
+    const vt = STEPS[readyUpto + 1];
+    if (ready.some(([m, r]) => has(r, vt) && !results.has(jobKey(m, curField, r.ref, vt)))) break;
+    readyUpto++;
+  }
+  if (fatal) return;
+  let total = 0, got = 0, tHere = 0, gHere = 0;
+  for (const m of em === "cmp" ? ["cmp"] : MODEL_IDS) {
+    const r = runOf(m, curRef);
+    if (r) for (const vt of STEPS) if (has(r, vt)) {
+      const done = results.has(jobKey(m, curField, r.ref, vt));
+      total++; if (done) got++;
+      if (m === em) { tHere++; if (done) gHere++; }
+    }
+  }
+  const failed = [...results.values()].filter(r => r.failed).length;
+  setStatus(got < total ? `Loading: this model ${gHere}/${tHere} · all models ${got}/${total}` : `All loaded${failed ? ` (${failed} failed)` : ""}`);
+  $("status").title = `${FIELDS[curField].name}, ${runName(curRef)} run: ${modelInfo(em).button} ${gHere} of ${tHere} times loaded; ` +
+    `all models ${got} of ${total}. Other run times and fields load when you pick them.`;
+}
+
+/* ================= controls ================= */
+const slider = $("slider"), playBtn = $("play");
+// The slider only stops at times the model on screen has in its run (AIFS is 6-hourly, so its in-between
+// 3-hourly times are skipped). VIEW = positions in STEPS that the slider can reach; step() = position in STEPS.
+let VIEW = [];
+function makeView(keepVt) {
+  const run = runOf(effModel(), curRef);
+  // 4 panel: only the times every model with this run has, so all four quarters show the same valid time
+  // (with AIFS in, that's 6-hourly)
+  const runs = isQuad() ? quadModels().map(m => runOf(m, curRef)) : run ? [run] : [];
+  VIEW = STEPS.map((_, i) => i).filter(i => runs.every(r => has(r, STEPS[i])));
+  if (!VIEW.length) VIEW = STEPS.map((_, i) => i);
+  slider.max = Math.max(0, VIEW.length - 1);
+  let best = 0, bd = Infinity;                 // the same valid time, or else the nearest
+  if (keepVt !== undefined) VIEW.forEach((si, j) => { const d = Math.abs(STEPS[si] - keepVt); if (d < bd) { bd = d; best = j; } });
+  slider.value = best;
+}
+function step() { return VIEW.length ? VIEW[Math.min(+slider.value, VIEW.length - 1)] : 0; }
+let playTimer = null;
+function stopPlay() { clearInterval(playTimer); playTimer = null; playBtn.textContent = "▶"; playBtn.classList.remove("on"); }
+function startPlay() {
+  if (VIEW.length < 2) return;
+  playBtn.textContent = "⏸"; playBtn.classList.add("on");
+  playTimer = setInterval(() => {
+    const e = readyUpto > 0 ? readyUpto : STEPS.length - 1;
+    slider.value = step() >= e || +slider.value >= VIEW.length - 1 ? 0 : +slider.value + 1;
+    pickedVt = STEPS[step()];
+    draw();
+  }, 1000 / CONFIG.fps);
+}
+playBtn.onclick = () => playTimer ? stopPlay() : startPlay();
+function move(n) {
+  stopPlay();
+  const was = +slider.value, v = Math.min(+slider.max, Math.max(0, was + n));
+  if (v !== was) { slider.value = v; pickedVt = STEPS[step()]; draw(); }
+}
+let pickedVt = null;              // the valid time last picked by hand
+slider.oninput = () => { stopPlay(); pickedVt = STEPS[step()]; draw(); };
+slider.onchange = () => pump();
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(1);
+function buttons() {
+  $("modelBtns").innerHTML = "";
+  // a comparison field has its models fixed, so the model buttons are hidden while it's shown
+  // (and in 4 panel, where every model is on screen at once)
+  $("modelBtns").parentElement.style.display = isCmp(curField) || isQuad() ? "none" : "";
+  $("quadBtn").style.display = isCmp(curField) ? "none" : "";
+  $("quadBtn").classList.toggle("on", quadOn);
+  for (const m of MODEL_IDS) {
+    const b = document.createElement("button"), there = !!(RUNS[m] && RUNS[m][curRef]);
+    b.textContent = MODELS[m].button;
+    b.title = `${MODELS[m].name} (key ${MODELS[m].key})${there ? "" : ` - no ${runName(curRef)} run${curRef > newestRef(m) ? " yet" : ""}`}`;
+    b.className = (m === curModel ? "on" : "") + (there ? "" : " miss");
+    b.onclick = () => setModel(m);
+    $("modelBtns").appendChild(b);
+  }
+  // run times, newest first; (n/4) = how many models have that run so far, and which are missing
+  $("runSel").innerHTML = RUNTIMES.map(ref => {
+    const have = modelsWith(ref), lacking = MODEL_IDS.filter(m => !have.includes(m)).map(m => MODELS[m].button);
+    return `<option value="${ref}">${runName(ref)} (${have.length}/${MODEL_IDS.length})${lacking.length ? ` - no ${lacking.join(", ")}` : ""}</option>`;
+  }).join("");
+  $("runSel").value = String(curRef);
+  $("runSel").classList.toggle("miss", !runOf(effModel(), curRef));
+  // the precipitation-symbol switch only shows on charts that can carry the symbols
+  $("symBtn").style.display = FIELDS[curField].symbolOverlay ? "" : "none";
+  $("symBtn").classList.toggle("on", symOn);
+}
+function toggleSymbols() {
+  if (!FIELDS[curField].symbolOverlay) return;
+  symOn = !symOn; remember("globalModels.symbols", symOn ? "1" : "0");
+  drawLegend(); buttons(); draw(); pump();
+}
+$("symBtn").onclick = () => { toggleSymbols(); $("symBtn").blur(); };
+function toggleQuad() {
+  if (isCmp(curField)) return;
+  const was = STEPS[step()];
+  quadOn = !quadOn; remember("globalModels.quad", quadOn ? "1" : "0");
+  layout(); makeView(pickedVt !== null ? pickedVt : was);
+  buttons(); draw(); pump();
+}
+$("quadBtn").onclick = () => { toggleQuad(); $("quadBtn").blur(); };
+// the map key: button yellow = shown; remembered between visits
+let keyOn = recall("globalModels.key") !== "0";
+function showKey() { document.body.classList.toggle("nokey", !keyOn); $("keyBtn").classList.toggle("on", keyOn); }
+function toggleKey() { keyOn = !keyOn; remember("globalModels.key", keyOn ? "1" : "0"); showKey(); }
+$("keyBtn").onclick = () => { toggleKey(); $("keyBtn").blur(); };
+showKey();
+$("runSel").onchange = () => { setRunTime(+$("runSel").value); $("runSel").blur(); };
+function setModel(m) {
+  if (!RUNS[m]) return;
+  curModel = m; remember("globalModels.model", m);
+  // back to the time last picked if this model has it (so IFS T+27 -> AIFS T+24 -> IFS T+27 again)
+  makeView(pickedVt !== null ? pickedVt : STEPS[step()]);
+  buttons(); draw(); pump();
+}
+// pick a run time: every model shows that run; keep the same valid time if the new run has it
+function setRunTime(ref) {
+  if (ref === curRef) return;
+  const was = STEPS[step()];
+  curRef = ref; makeSteps(); makeView(was);
+  buttons(); draw(); pump();
+}
+function setField(f) {
+  if (!FIELDS[f] || f === curField) return;
+  curField = f; remember("globalModels.field", f);
+  if (!fieldsWanted.includes(f)) fieldsWanted.push(f);
+  $("field").value = f;
+  layout();                         // a comparison is always one map, so 4 panel may switch off / on again
+  makeView(pickedVt !== null ? pickedVt : STEPS[step()]);   // a comparison may have fewer times
+  drawLegend(); buttons(); draw(); pump();
+}
+$("field").innerHTML = FIELD_IDS.map(f => `<option value="${f}">${FIELDS[f].name}</option>`).join("");
+$("field").value = curField;
+$("field").onchange = () => { setField($("field").value); $("field").blur(); };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
+  else if (e.key === " ") { e.preventDefault(); playBtn.click(); }
+  else if (e.key === "r" || e.key === "R") {
+    const i = RUNTIMES.indexOf(curRef), n = RUNTIMES.length;
+    if (n) setRunTime(RUNTIMES[((e.shiftKey ? i - 1 : i + 1) + n) % n]);
+  }
+  else if (e.key === "p" || e.key === "P") toggleSymbols();
+  else if (e.key === "q" || e.key === "Q") toggleQuad();
+  else if (e.key === "+" || e.key === "=") zoomAt(1.5);
+  else if (e.key === "-" || e.key === "_") zoomAt(1 / 1.5);
+  else if (e.key === "h" || e.key === "H") goHome();
+  else if (e.key === "k" || e.key === "K") toggleKey();
+  else { const m = MODEL_IDS.find(id => MODELS[id].key === e.key); if (m) setModel(m); }
+});
+window.addEventListener("resize", () => { layout(); draw(); });
+
+/* ================= new runs ================= */
+let pendingRuns = null;
+async function checkNewRuns() {
+  // times whose precipitation wasn't published yet (ECMWF 0.1° comes ~2 h after the rest): try again
+  let again = false;
+  for (const [k, r] of results) if (r.partial) { results.delete(k); again = true; }
+  if (again) pump();
+  // runs that have come in are added to the run-time buttons straight away (the run time on screen stays
+  // as it is; a model that was missing from it appears when its run arrives)
+  try {
+    const fresh = await findAllRuns(), arrived = [];
+    for (const m of MODEL_IDS) for (const ref of Object.keys(fresh.runs[m]).map(Number)) {
+      if (RUNS[m][ref]) fresh.runs[m][ref] = RUNS[m][ref];          // keep what's already loaded
+      else if (ref > RUNTIMES[RUNTIMES.length - 1] || RUNTIMES.length < CONFIG.runTimes) arrived.push([m, ref]);
+    }
+    RUNS = fresh.runs; RUNTIMES = fresh.times;
+    if (!RUNTIMES.includes(curRef)) { RUNTIMES.push(curRef); RUNTIMES.sort((a, b) => b - a); }
+    for (const k of [...results.keys()]) { const ref = +k.split("|")[2]; if (!RUNTIMES.includes(ref)) results.delete(k); }
+    if (arrived.length) {
+      if (arrived.some(([, ref]) => ref === curRef)) makeStepsKeep();
+      const others = arrived.filter(([, ref]) => ref !== curRef);
+      if (others.length) {
+        pendingRuns = Math.max(...others.map(([, ref]) => ref));
+        $("newRun").textContent = `New: ${others.map(([m, ref]) => `${MODELS[m].button} ${runName(ref)}`).join(", ")} - show`;
+        $("newRun").style.display = "";
+      }
+      buttons(); draw(); pump();
+    }
+  } catch { /* offline for a moment: try next time */ }
+}
+function makeStepsKeep() {
+  const was = STEPS[step()];
+  makeSteps(); makeView(was);
+}
+$("newRun").onclick = () => {
+  $("newRun").style.display = "none";
+  if (pendingRuns) setRunTime(pendingRuns);
+  pendingRuns = null;
+};
+
+/* ================= start ================= */
+drawLegend();
+setupGeometry();
+layout();
+showNote("Loading…", "Finding the latest runs");
+(async () => {
+  try {
+    const [found] = await Promise.all([findAllRuns(), loadBasemap().catch(e => { setStatus(e.message, true); }), omReader()]);
+    RUNS = found.runs; RUNTIMES = found.times;
+    // start on the newest run time that every model has (like with like), or else the newest
+    curRef = RUNTIMES.find(ref => modelsWith(ref).length === MODEL_IDS.length) || RUNTIMES[0];
+    sizeKey = ""; layout();
+    makeSteps();
+    makeView();
+    startupNote = false;
+    buttons(); pump(); draw();
+    loadOrography().then(() => { layout(); draw(); }, e => console.warn("hill shading:", e.message));
+    setInterval(checkNewRuns, CONFIG.checkEveryMinutes * 60000);
+  } catch (e) {
+    const msg = e.message || String(e);
+    setStatus(msg, true); showNote("Could not start", msg, true);
+  }
+})();
+</script>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
