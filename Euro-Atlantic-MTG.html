@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FCI Satellite Loop</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3;
+    --muted: #8b949e; --accent: #f2c94c; --btn: #21262d; --btn-on: #f2c94c; --btn-on-text: #111;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.3 "Segoe UI", system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+
+  /* control bar */
+  #bar { display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+    background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #stamp { font-size: 22px; font-weight: 700; color: var(--accent);
+    font-variant-numeric: tabular-nums; min-width: 300px; }
+  .group { display: flex; gap: 4px; align-items: center; }
+  .group .label { color: var(--muted); margin-right: 4px; }
+  button { background: var(--btn); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; min-width: 40px; }
+  button:hover { border-color: var(--muted); }
+  button.on { background: var(--btn-on); color: var(--btn-on-text); border-color: var(--btn-on); font-weight: 600; }
+  #play { min-width: 90px; }
+  #scrub { flex: 1; min-width: 160px; accent-color: var(--accent); }
+  #status { color: var(--muted); font-size: 12px; min-width: 220px; text-align: right; }
+  #frameNo { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 60px; }
+
+  /* 2x2 grid */
+  #grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr;
+    gap: 4px; padding: 4px; min-height: 0; }
+  .cell { position: relative; background: #000; display: flex; align-items: center;
+    justify-content: center; overflow: hidden; min-height: 0; border: 1px solid var(--line); }
+  .cell canvas { display: block; }
+  .title { position: absolute; top: 6px; left: 8px; background: rgba(0,0,0,.65);
+    padding: 3px 8px; border-radius: 4px; font-weight: 600; font-size: 13px; pointer-events: none; }
+  .ctime { position: absolute; bottom: 6px; right: 8px; background: rgba(0,0,0,.65);
+    padding: 2px 6px; border-radius: 4px; font-size: 12px; color: var(--accent);
+    font-variant-numeric: tabular-nums; pointer-events: none; }
+  .credit { position: absolute; bottom: 6px; left: 8px; font-size: 10px; color: #aaa;
+    background: rgba(0,0,0,.5); padding: 1px 5px; border-radius: 3px; pointer-events: none; }
+</style>
+</head>
+<body>
+
+<div id="bar">
+  <div id="stamp">Loading…</div>
+  <div class="group">
+    <button id="back" title="Back one frame (Left arrow)">&#9664;&#9664;</button>
+    <button id="play" title="Play / pause (Space)">&#9654; Play</button>
+    <button id="fwd"  title="Forward one frame (Right arrow)">&#9654;&#9654;</button>
+  </div>
+  <div class="group">
+    <span class="label">Speed</span>
+    <button data-speed="slow">Slow</button>
+    <button data-speed="medium">Medium</button>
+    <button data-speed="fast">Fast</button>
+  </div>
+  <input id="scrub" type="range" min="0" max="0" value="0" title="Drag to pick a frame">
+  <span id="frameNo"></span>
+  <span id="status"></span>
+</div>
+
+<div id="grid"></div>
+
+<script>
+/* ================= SETTINGS (change these if you like) ================= */
+const CONFIG = {
+  latMin: 25, latMax: 75,       // map extent, degrees north
+  lonMin: -70, lonMax: 40,      // map extent, degrees east (negative = west)
+  stretchToFill: true,           // true = stretch maps to fill each quarter (no black bars)
+                                 // false = keep true shapes (leaves black bars at the sides)
+  loopHours: 4,                  // length of the loop
+  stepMinutes: 10,               // time between frames (FCI full disc = 10 min)
+  checkEveryMinutes: 2,          // how often to look for a new image (new ones arrive every 10 min)
+  fps: { slow: 8, medium: 15, fast: 20 },   // loop speeds, frames per second
+  defaultSpeed: "medium",
+  holdLastFrameMs: 1500,         // pause on the newest image before looping round
+  gridEvery: 10,                 // lat/lon grid spacing, degrees
+  coastColour: "#ffe066",        // coastline & border colour
+  gridColour: "rgba(255,255,255,0.35)",
+};
+
+const PANELS = [
+  { title: "FCI True Colour (day) / GeoColour", layers: ["mtg_fd:rgb_geocolour", "mtg_fd:rgb_truecolour"] },
+  { title: "FCI Dust RGB",                       layers: ["mtg_fd:rgb_dust"] },
+  { title: "FCI Cloud Phase",                    layers: ["mtg_fd:rgb_cloudphase"] },
+  { title: "FCI Cloud Type (day) / Fog-Low Clouds", layers: ["mtg_fd:rgb_fog", "mtg_fd:rgb_cloudtype"] },
+];
+// Layers whose pure-black areas (night) should be see-through
+const BLACK_IS_CLEAR = ["mtg_fd:rgb_cloudtype"];
+/* ====================================================================== */
+
+const WMS = "https://view.eumetsat.int/geoserver/ows";
+const ALL_LAYERS = [...new Set(PANELS.flatMap(p => p.layers))];
+
+// Plate carrée stretched by 1/cos(mid-latitude) so shapes look right (same as the UK maps).
+const midLat = (CONFIG.latMin + CONFIG.latMax) / 2;
+const ASPECT = (CONFIG.lonMax - CONFIG.lonMin) * Math.cos(midLat * Math.PI / 180) /
+               (CONFIG.latMax - CONFIG.latMin);
+
+let IMG_W, IMG_H;           // size of the images we ask EUMETSAT for
+let frames = [];            // array of Date objects, oldest first
+let idx = 0;                // current frame
+let playing = false;
+let speed = CONFIG.defaultSpeed;
+let timer = null;
+const cache = new Map();    // url -> {img, ok, done}
+let staticImgs = {};        // coast overlay (tinted canvas)
+const cells = [];
+
+/* ---------- helpers ---------- */
+const pad = n => String(n).padStart(2, "0");
+const isoZ = d => d.toISOString().slice(0, 19) + "Z";
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const nice = d => `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+const short = d => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth()+1)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}Z`;
+
+function mapUrl(layers, time, format) {
+  const p = new URLSearchParams({
+    service: "WMS", version: "1.3.0", request: "GetMap", crs: "EPSG:4326",
+    // WMS 1.3.0 + EPSG:4326 = lat,lon axis order
+    bbox: `${CONFIG.latMin},${CONFIG.lonMin},${CONFIG.latMax},${CONFIG.lonMax}`,
+    width: IMG_W, height: IMG_H, layers, styles: "", format, transparent: "true",
+  });
+  if (time) p.set("time", isoZ(time));
+  return `${WMS}?${p}`;
+}
+
+// Cloud Type is solid black at night (not see-through), which would hide Fog/Low Clouds
+// underneath. Turn its pure-black "no data" pixels transparent.
+function clearBlack(img) {
+  const cv = document.createElement("canvas");
+  cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const g = cv.getContext("2d");
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, cv.width, cv.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4)
+    if (p[i] <= 2 && p[i + 1] <= 2 && p[i + 2] <= 2) p[i + 3] = 0;
+  g.putImageData(d, 0, 0);
+  return cv;
+}
+
+function loadImage(url) {
+  if (cache.has(url)) return cache.get(url).promise;
+  const entry = { img: new Image(), ok: false, done: false };
+  entry.img.crossOrigin = "anonymous";   // EUMETSAT allows this, so we can edit pixels
+  const layer = new URL(url).searchParams.get("layers");
+  entry.promise = new Promise(res => {
+    entry.img.onload = () => {
+      if (BLACK_IS_CLEAR.includes(layer)) entry.img = clearBlack(entry.img);
+      entry.ok = true; entry.done = true; res(entry);
+    };
+    entry.img.onerror = () => { entry.done = true; res(entry); };
+  });
+  entry.img.src = url;
+  cache.set(url, entry);
+  return entry.promise;
+}
+
+// The top layer of each pair is only present in daylight and is transparent elsewhere, so
+// it needs PNG. Layers that sit at the bottom can be JPEG (much smaller and quicker).
+function formatFor(panel, i) {
+  return (i === 0 && panel.layers.length > 1) || panel.layers.length === 1 ? "image/jpeg" : "image/png";
+}
+function urlsFor(panel, time) {
+  return panel.layers.map((l, i) => mapUrl(l, time, formatFor(panel, i)));
+}
+
+/* ---------- find the newest time all layers have ---------- */
+async function latestTime() {
+  const ends = await Promise.all(ALL_LAYERS.map(async layer => {
+    const [ws, name] = layer.split(":");
+    const r = await fetch(`https://view.eumetsat.int/geoserver/${ws}/${name}/ows?service=WMS&request=GetCapabilities&version=1.3.0&_=${Date.now()}`);
+    const xml = new DOMParser().parseFromString(await r.text(), "text/xml");
+    const dim = [...xml.getElementsByTagName("Dimension")].find(d => d.getAttribute("name") === "time");
+    const txt = dim.textContent.trim();
+    const last = txt.includes("/") ? txt.split(",").pop().split("/")[1] : txt.split(",").pop();
+    return new Date(last);
+  }));
+  return new Date(Math.min(...ends));
+}
+
+function buildFrames(end) {
+  const n = Math.round(CONFIG.loopHours * 60 / CONFIG.stepMinutes);
+  const out = [];
+  for (let i = n; i >= 0; i--) out.push(new Date(end.getTime() - i * CONFIG.stepMinutes * 60000));
+  return out;
+}
+
+/* ---------- layout ---------- */
+function setupCells() {
+  const grid = document.getElementById("grid");
+  PANELS.forEach(p => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.innerHTML = `<canvas></canvas><div class="title">${p.title}</div><div class="ctime"></div><div class="credit">© EUMETSAT</div>`;
+    grid.appendChild(cell);
+    cells.push({ cell, canvas: cell.querySelector("canvas"), ctime: cell.querySelector(".ctime"), panel: p });
+  });
+}
+
+function sizeCanvases() {
+  for (const c of cells) {
+    const r = c.cell.getBoundingClientRect();
+    let w = r.width - 2, h = r.height - 2;
+    if (!CONFIG.stretchToFill) {
+      h = w / ASPECT;
+      if (h > r.height - 2) { h = r.height - 2; w = h * ASPECT; }
+    }
+    const dpr = window.devicePixelRatio || 1;
+    c.canvas.style.width = w + "px"; c.canvas.style.height = h + "px";
+    c.canvas.width = Math.round(w * dpr); c.canvas.height = Math.round(h * dpr);
+  }
+  draw();
+}
+
+function chooseImageSize() {
+  const r = cells[0].cell.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  // shape of the picture we ask for: the quarter's shape when stretching, else true shape
+  const shape = CONFIG.stretchToFill ? r.width / r.height : ASPECT;
+  let w = Math.min(r.width, r.height * shape) * dpr;
+  w = Math.max(600, Math.min(1600, Math.ceil(w / 100) * 100));   // round so URLs stay cacheable
+  IMG_W = w; IMG_H = Math.round(w / (Math.round(shape * 10) / 10));
+}
+
+/* ---------- static overlay: coastlines + borders, tinted ---------- */
+async function loadStatic() {
+  const e = await loadImage(mapUrl("backgrounds:ne_10m_coastline,backgrounds:ne_boundary_lines_land", null, "image/png"));
+  if (!e.ok) return;
+  const cv = document.createElement("canvas");
+  cv.width = IMG_W; cv.height = IMG_H;
+  const g = cv.getContext("2d");
+  g.drawImage(e.img, 0, 0);
+  g.globalCompositeOperation = "source-in";     // keep the line shapes, recolour them
+  g.fillStyle = CONFIG.coastColour;
+  g.fillRect(0, 0, IMG_W, IMG_H);
+  staticImgs.coast = cv;
+}
+
+/* ---------- drawing ---------- */
+function drawGrid(g, W, H) {
+  const sx = W / (CONFIG.lonMax - CONFIG.lonMin), sy = H / (CONFIG.latMax - CONFIG.latMin);
+  const fs = Math.max(10, Math.round(W / 70));
+  g.save();
+  g.strokeStyle = CONFIG.gridColour; g.lineWidth = Math.max(1, W / 1000); g.setLineDash([4, 4]);
+  g.fillStyle = "rgba(255,255,255,0.8)"; g.font = `${fs}px Segoe UI, sans-serif`;
+  g.shadowColor = "#000"; g.shadowBlur = 3;
+  const s = CONFIG.gridEvery;
+  for (let lon = Math.ceil(CONFIG.lonMin / s) * s; lon <= CONFIG.lonMax; lon += s) {
+    const x = (lon - CONFIG.lonMin) * sx;
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
+    if (x > fs * 2 && x < W - fs * 2) g.fillText(lon === 0 ? "0°" : `${Math.abs(lon)}°${lon < 0 ? "W" : "E"}`, x + 3, H - fs * 1.9);
+  }
+  for (let lat = Math.ceil(CONFIG.latMin / s) * s; lat <= CONFIG.latMax; lat += s) {
+    const y = (CONFIG.latMax - lat) * sy;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+    if (y > fs * 2.5 && y < H - fs) g.fillText(`${lat}°N`, 4, y - 3);
+  }
+  g.restore();
+}
+
+function draw() {
+  if (!frames.length) return;
+  const t = frames[idx];
+  for (const c of cells) {
+    const g = c.canvas.getContext("2d");
+    const W = c.canvas.width, H = c.canvas.height;
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    let missing = false;
+    for (const url of urlsFor(c.panel, t)) {
+      const e = cache.get(url);
+      if (e && e.ok) g.drawImage(e.img, 0, 0, W, H); else missing = true;
+    }
+    if (staticImgs.coast) g.drawImage(staticImgs.coast, 0, 0, W, H);
+    drawGrid(g, W, H);
+    c.ctime.textContent = short(t) + (missing ? "  (not available)" : "");
+  }
+  document.getElementById("stamp").textContent = nice(t);
+  document.getElementById("scrub").value = idx;
+  document.getElementById("frameNo").textContent = `${idx + 1}/${frames.length}`;
+}
+
+/* ---------- loading frames ---------- */
+let loadedCount = 0, totalCount = 0;
+async function loadFrames() {
+  const jobs = [];
+  // newest first, so the latest picture appears quickly
+  for (let i = frames.length - 1; i >= 0; i--)
+    for (const c of cells) for (const u of urlsFor(c.panel, frames[i])) jobs.push(u);
+  const todo = jobs.filter(u => !(cache.has(u) && cache.get(u).done));
+  totalCount = todo.length; loadedCount = 0;
+  updateStatus();
+  // a few at a time so we don't hammer the server
+  let next = 0;
+  async function worker() {
+    while (next < todo.length) {
+      const u = todo[next++];
+      await loadImage(u);
+      loadedCount++; updateStatus();
+      if (!playing) draw();
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, worker));
+  updateStatus();
+}
+
+let lastCheck = null, statusMsg = "";
+function updateStatus() {
+  const el = document.getElementById("status");
+  if (totalCount && loadedCount < totalCount) el.textContent = `Loading images ${loadedCount}/${totalCount}…`;
+  else el.textContent = statusMsg || (lastCheck ? `Checked for new images ${pad(lastCheck.getHours())}:${pad(lastCheck.getMinutes())} (local)` : "");
+}
+
+/* ---------- playback ---------- */
+function step(d) { idx = (idx + d + frames.length) % frames.length; draw(); }
+function tick() {
+  step(1);
+  const wait = idx === frames.length - 1 ? 1000 / CONFIG.fps[speed] + CONFIG.holdLastFrameMs : 1000 / CONFIG.fps[speed];
+  timer = setTimeout(tick, wait);
+}
+function setPlaying(on) {
+  playing = on;
+  clearTimeout(timer);
+  if (on) timer = setTimeout(tick, 1000 / CONFIG.fps[speed]);
+  document.getElementById("play").innerHTML = on ? "&#10074;&#10074; Pause" : "&#9654; Play";
+}
+function setSpeed(s) {
+  speed = s;
+  document.querySelectorAll("[data-speed]").forEach(b => b.classList.toggle("on", b.dataset.speed === s));
+  if (playing) setPlaying(true);
+}
+
+/* ---------- refresh ---------- */
+async function refresh(first) {
+  let end;
+  try {
+    end = await latestTime();
+    statusMsg = "";
+  } catch (err) {
+    console.error(err);
+    statusMsg = "Couldn't reach EUMETSAT — will try again";
+    if (!first) { updateStatus(); return; }
+    // fall back to a guess: now minus 30 min, on a 10-min boundary
+    const ms = CONFIG.stepMinutes * 60000;
+    end = new Date(Math.floor((Date.now() - 30 * 60000) / ms) * ms);
+  }
+  lastCheck = new Date();
+  if (!first && frames.length && end.getTime() === frames[frames.length - 1].getTime()) { updateStatus(); return; }
+
+  const wasAtEnd = idx === frames.length - 1;
+  const oldTime = frames[idx];
+  frames = buildFrames(end);
+  const scrub = document.getElementById("scrub");
+  scrub.max = frames.length - 1;
+  if (first || wasAtEnd || !oldTime) idx = frames.length - 1;
+  else idx = Math.max(0, frames.findIndex(f => f.getTime() === oldTime.getTime()));
+  draw();
+  await loadFrames();
+  // forget images that have dropped out of the loop
+  const keep = new Set(frames.flatMap(t => cells.flatMap(c => urlsFor(c.panel, t))));
+  for (const u of [...cache.keys()]) if (u.includes("time=") && !keep.has(u)) cache.delete(u);
+  draw();
+}
+
+/* ---------- start ---------- */
+setupCells();
+chooseImageSize();
+sizeCanvases();
+setSpeed(CONFIG.defaultSpeed);
+
+document.getElementById("play").onclick = () => setPlaying(!playing);
+document.getElementById("back").onclick = () => { setPlaying(false); step(-1); };
+document.getElementById("fwd").onclick  = () => { setPlaying(false); step(1); };
+document.querySelectorAll("[data-speed]").forEach(b => b.onclick = () => setSpeed(b.dataset.speed));
+document.getElementById("scrub").oninput = e => { setPlaying(false); idx = +e.target.value; draw(); };
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); setPlaying(!playing); }
+  else if (e.code === "ArrowLeft") { setPlaying(false); step(-1); }
+  else if (e.code === "ArrowRight") { setPlaying(false); step(1); }
+});
+let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(sizeCanvases, 150); });
+
+(async () => {
+  loadStatic().then(draw);
+  await refresh(true);
+  setPlaying(true);
+  setInterval(() => refresh(false), CONFIG.checkEveryMinutes * 60000);
+})();
+</script>
+</body>
+</html>
